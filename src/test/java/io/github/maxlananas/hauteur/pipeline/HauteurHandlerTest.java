@@ -265,6 +265,20 @@ class HauteurHandlerTest {
     }
 
     @Test
+    void unavailableDimensionClosesInsteadOfForwardingUntranslatedPackets() {
+        Rig rig = new Rig(windowNeeded());
+        rig.session.deferWorldSetup = true;
+        rig.manager.received.clear();
+        rig.channel.writeInbound(new ClientboundRespawnPacket(null, false, false));
+        rig.channel.writeInbound(chunk(2, 3));
+        rig.window = null;
+        rig.session.worldTasks.remove(0).run();
+        rig.channel.runPendingTasks();
+        assertFalse(rig.channel.isActive());
+        assertEquals(1, rig.manager.received.size(), "queued chunk must not reach Geyser unshifted");
+    }
+
+    @Test
     void detachedHandlerDoesNotReapplyAStaleDimensionSetup() {
         Rig rig = new Rig(windowNeeded());
         rig.session.deferWorldSetup = true;

@@ -265,42 +265,42 @@ public final class HauteurHandler extends ChannelDuplexHandler {
         long generation = state.worldGeneration();
         try {
             session.afterWorldPacket(() -> {
-            boolean ready = false;
-            try {
-                synchronized (freezeLock) {
-                    if (state.attached() && generation == state.worldGeneration()) {
-                        ready = state.refreshWindow();
-                        if (ready) {
-                            configureChunkBounds();
-                            state.setWindowDirty(false);
+                boolean ready = false;
+                try {
+                    synchronized (freezeLock) {
+                        if (state.attached() && generation == state.worldGeneration()) {
+                            if (state.refreshWindow()) {
+                                configureChunkBounds();
+                                state.setWindowDirty(false);
+                                ready = true;
+                            }
                         }
                     }
+                } catch (Throwable t) {
+                    logger.error("[Hauteur] could not configure the new dimension", t);
                 }
-            } catch (Throwable t) {
-                logger.error("[Hauteur] could not configure the new dimension", t);
-            }
-            final boolean dimensionReady = ready;
-            try {
-                ctx.executor().execute(() -> {
-                    if (!state.attached() || !ctx.channel().isActive()) {
-                        releasePendingWorldPackets();
-                        return;
-                    }
-                    if (!dimensionReady) {
-                        logger.error("[Hauteur] dimension bounds unavailable after login/respawn; closing to avoid corrupting the stream", null);
-                        releasePendingWorldPackets();
-                        ctx.close();
-                        return;
-                    }
-                    worldBarrier = false;
-                    while (!worldBarrier && !pendingWorldPackets.isEmpty()) {
-                        channelRead(ctx, pendingWorldPackets.removeFirst());
-                    }
-                });
-            } catch (Throwable t) {
-                logger.error("[Hauteur] could not finish dimension setup", t);
-                ctx.close();
-            }
+                final boolean dimensionReady = ready;
+                try {
+                    ctx.executor().execute(() -> {
+                        if (!state.attached() || !ctx.channel().isActive()) {
+                            releasePendingWorldPackets();
+                            return;
+                        }
+                        if (!dimensionReady) {
+                            logger.error("[Hauteur] dimension bounds unavailable after login/respawn; closing to avoid corrupting the stream", null);
+                            releasePendingWorldPackets();
+                            ctx.close();
+                            return;
+                        }
+                        worldBarrier = false;
+                        while (!worldBarrier && !pendingWorldPackets.isEmpty()) {
+                            channelRead(ctx, pendingWorldPackets.removeFirst());
+                        }
+                    });
+                } catch (Throwable t) {
+                    logger.error("[Hauteur] could not finish dimension setup", t);
+                    ctx.close();
+                }
             });
         } catch (Throwable t) {
             logger.error("[Hauteur] could not schedule dimension setup", t);
