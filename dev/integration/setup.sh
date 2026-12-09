@@ -31,3 +31,9 @@ max-players=2
 motd=Private CI integration test
 PROPERTIES
 (cd "$ITEST_DIR" && npm install --ignore-scripts --no-audit --no-fund bedrock-protocol@3.61.0)
+# raknet-native chooses the prebuild by Linux kernel major, despite the Linux 5 binary also
+# targeting x86-64 on this CI runner's Linux 6 kernel. Keep this workaround inside the disposable test.
+major=$(uname -r | cut -d. -f1)
+if [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] && [ "$major" != 5 ]; then
+  ln -s linux-5-x64 "$ITEST_DIR/node_modules/raknet-native/prebuilds/linux-$major-x64"
+fi

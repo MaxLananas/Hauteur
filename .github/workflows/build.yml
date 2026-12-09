@@ -98,6 +98,11 @@ jobs:
         with:
           distribution: temurin
           java-version: 25
+      - name: Set up Node 24 for Bedrock protocol
+        if: ${{ inputs.integration == true }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Run isolated Bedrock protocol integration probe
         if: ${{ inputs.integration == true }}
         env:
