@@ -250,6 +250,17 @@ def property_fits_never_switches():
         needed = windowing_needed(java_min, java_max, c_min, c_h)
         assert needed != (java_min >= c_min and java_max - 1 <= c_min + c_h - 1)
 
+def property_signed_dimensions():
+    # Cover an End-like window with a deeper Java floor and one with a higher roof.
+    for client_min, height in [(0, 128), (0, 256), (-64, 384)]:
+        low = floor_to_section(-256 - client_min)
+        high = max(0, max_useful_offset(768, client_min, height))
+        for real_y in (-256, -200, 0, 300, 767):
+            target = target_offset(real_y, client_min, height, high, low)
+            assert low <= target <= high and target % 16 == 0
+            assert client_min <= real_y - target < client_min + height
+        assert should_switch(-256, 0, client_min, height, 64, high, low)
+
 def property_reslice_semantics():
     """reslice(out[w]=in[w+shift]) on real section bytes; identity when shift=0 and sizes match;
     content preserved where in range; empties synthesized elsewhere; length arithmetic exact."""
@@ -368,7 +379,7 @@ def property_section_size_bounds():
 def main():
     rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 1
     props = [property_reachable_window, property_switch_cadence, property_no_flicker_at_any_margin,
-             property_fits_never_switches,
+             property_fits_never_switches, property_signed_dimensions,
              property_reslice_semantics, property_malformed_input_throws,
              property_tolerant_reslice_contract, property_reachable_top_formula,
              property_section_size_bounds]

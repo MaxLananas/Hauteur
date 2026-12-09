@@ -29,22 +29,22 @@ import java.util.concurrent.atomic.LongAdder;
 public final class HauteurSession {
 
     /** Immutable snapshot of the dimension bounds the window math needs. Recomputed at login/respawn. */
-    public record WindowConfig(boolean needed, int javaMinY, int javaMaxY, int clientMinY, int clientHeight, int maxOffset) {
+    public record WindowConfig(boolean needed, int javaMinY, int javaMaxY, int clientMinY, int clientHeight, int minOffset, int maxOffset) {
         public static WindowConfig of(int javaMinY, int javaMaxY, int clientMinY, int clientHeight, int maxOffsetOverride) {
             int autoMax = WindowRules.maxUsefulOffset(javaMaxY, clientMinY, clientHeight);
             boolean needed = WindowRules.windowingNeeded(javaMinY, javaMaxY, clientMinY, clientHeight);
             int maxOffset = 0;
+            int minOffset = 0;
             if (needed) {
+                minOffset = WindowRules.minUsefulOffset(javaMinY, clientMinY);
                 maxOffset = Math.max(0, autoMax);
                 if (maxOffsetOverride > 0) {
-                    maxOffset = Math.min(maxOffsetOverride, maxOffset);
+                    int cap = WindowRules.floorToSection(maxOffsetOverride);
+                    minOffset = Math.max(minOffset, -cap);
+                    maxOffset = Math.min(cap, maxOffset);
                 }
             }
-            return new WindowConfig(needed, javaMinY, javaMaxY, clientMinY, clientHeight, maxOffset);
-        }
-
-        public int minOffset() {
-            return needed ? WindowRules.minUsefulOffset(javaMinY, clientMinY) : 0;
+            return new WindowConfig(needed, javaMinY, javaMaxY, clientMinY, clientHeight, minOffset, maxOffset);
         }
 
         public WindowedChunks.Params chunkParams(int offset) {

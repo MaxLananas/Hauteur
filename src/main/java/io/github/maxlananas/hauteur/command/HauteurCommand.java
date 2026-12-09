@@ -201,6 +201,11 @@ public final class HauteurCommand {
                 send(session, "§e! §7max-offset-blocks caps you below the automatic value: real Y "
                     + (top + 1) + ".." + (w.javaMaxY() - 1) + " remain unreachable. Set max-offset-blocks=0 for full reach.");
             }
+            int autoMin = WindowRules.minUsefulOffset(w.javaMinY(), w.clientMinY());
+            if (w.minOffset() > autoMin) {
+                send(session, "§e! §7max-offset-blocks limits reach below real Y "
+                    + (w.clientMinY() + w.minOffset()) + ". Set max-offset-blocks=0 for full reach.");
+            }
         }
         send(session, ok(state.offset() % 16 == 0) + " §7invariants: offset §f" + state.offset() + " (section-aligned: " + (state.offset() % 16 == 0) + ")"
             + " §7(world gen §f" + state.worldGeneration() + "§7, backoff §f" + state.switchBackoff() + "§7)");

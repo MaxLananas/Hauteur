@@ -209,11 +209,21 @@ class HauteurHandlerTest {
     @Test
     void movementPassesUnchangedAtOffsetZero() {
         Rig rig = new Rig(windowNeeded());
-        ServerboundMovePlayerPosPacket low = rig.move(10);
+        ServerboundMovePlayerPosPacket low = rig.move(100);
 
         assertSame(low, rig.sendMove(low));
         assertEquals(0, rig.state.offset());
         assertTrue(rig.drainInbound().isEmpty());
+    }
+
+    @Test
+    void lowMovementSwitchesToNegativeOffset() {
+        Rig rig = new Rig(windowNeeded());
+        ServerboundMovePlayerPosPacket trigger = rig.move(10);
+        assertSame(trigger, rig.sendMove(trigger));
+        assertEquals(-64, rig.state.offset());
+        var snap = (ClientboundTeleportEntityPacket) rig.drainInbound().get(0);
+        assertEquals(74, snap.getPosition().getY(), 1e-9);
     }
 
     @Test

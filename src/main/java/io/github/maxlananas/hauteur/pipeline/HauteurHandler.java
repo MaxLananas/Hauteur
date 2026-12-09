@@ -213,7 +213,15 @@ public final class HauteurHandler extends ChannelDuplexHandler {
             return;
         }
         if (packet instanceof ClientboundEntityPositionSyncPacket sync && sync.getId() == state.playerJavaId()) {
-            inboundAuthoritative(ctx, packet, sync.getPosition().getY(), false);
+            Vector3d pos = sync.getEndPosition();
+            if (pos == null && sync.getSteps() != null && !sync.getSteps().isEmpty()) {
+                pos = sync.getSteps().get(sync.getSteps().size() - 1).position();
+            }
+            if (pos != null) {
+                inboundAuthoritative(ctx, packet, pos.getY(), false);
+            } else {
+                translateInbound(ctx, packet);
+            }
             return;
         }
         translateInbound(ctx, packet);

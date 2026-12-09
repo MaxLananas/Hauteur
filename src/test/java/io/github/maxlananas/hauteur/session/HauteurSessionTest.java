@@ -57,6 +57,7 @@ class HauteurSessionTest {
         assertEquals(-64, w.minOffset());
         assertEquals(0, w.maxOffset());
         assertTrue(HauteurSession.WindowConfig.of(-64, 192, 0, 256, 512).needed());
+        assertEquals(-32, HauteurSession.WindowConfig.of(-64, 192, 0, 256, 32).minOffset());
     }
 
     @Test
@@ -66,6 +67,22 @@ class HauteurSessionTest {
         assertEquals(1440, params.offset());
         assertEquals(-64, params.javaMinY());
         assertEquals(126, params.sectionCount()); // (1952+64)/16
+    }
+
+    @Test
+    void changingDimensionDoesNotReuseOldBoundsWhenLookupFails() {
+        AtomicReference<HauteurSession.WindowConfig> source = new AtomicReference<>(
+            HauteurSession.WindowConfig.of(-64, 320, 0, 256, 0));
+        HauteurSession state = new HauteurSession(source::get, 16, 1 << 20);
+        assertTrue(state.refreshWindow());
+        state.clearWindow();
+        source.set(null);
+        assertFalse(state.refreshWindow());
+        assertNull(state.window());
+        source.set(HauteurSession.WindowConfig.of(0, 512, 0, 128, 0));
+        assertTrue(state.refreshWindow());
+        assertEquals(128, state.window().clientHeight());
+        assertEquals(512, state.window().javaMaxY());
     }
 
     @Test

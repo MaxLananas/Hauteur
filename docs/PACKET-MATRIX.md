@@ -4,7 +4,9 @@ Every packet class in mcprotocollib that carries an absolute Y, or that Geyser r
 with it. `A` = shifted by the offset, `R` = relative and never shifted, `-` = no absolute Y in this shape.
 
 Audited against Geyser `2.11.2-SNAPSHOT` (commit `b2dab3c73`) and MCProtocolLib `b77d50c3` (the 2026-07-09
-snapshot Geyser depends on). Re-audit on every Geyser bump, following [CONTRIBUTING.md](../CONTRIBUTING.md).
+snapshot Geyser depended on). That audit is historical: the 26.3 port checks the chunk format and dimension
+handling against Geyser `1a2bab218d5b` and MCProtocolLib `65efb9dac372`, but a full packet re-audit and live
+validation are still required. Follow [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Server to client (inbound, real to client)
 
@@ -21,7 +23,7 @@ snapshot Geyser depends on). Re-audit on every Geyser bump, following [CONTRIBUT
 | `ClientboundDamageEventPacket` | sourcePosition (absolute, nullable) | A | Null when the source has no position. Entity and cause ids are not positions. |
 | `ClientboundAddEntityPacket` | y | A | |
 | `ClientboundTeleportEntityPacket` | position (absolute) | A | Relative Y (`R`) is not shifted. Player id: authoritative switch trigger. |
-| `ClientboundEntityPositionSyncPacket` | position | A | Player id: authoritative switch trigger. |
+| `ClientboundEntityPositionSyncPacket` | end position or interpolation steps | A | Every absolute step is shifted; the final one triggers an authoritative switch for the player. |
 | `ClientboundPlayerPositionPacket` | position (absolute) | A | Own-player teleport. Relative Y is not shifted. Authoritative switch trigger. |
 | `ClientboundMoveVehiclePacket` | position | A | |
 | `ClientboundMoveMinecartPacket` | each step position | A | Step movement is R. |

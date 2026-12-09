@@ -6,6 +6,15 @@ commands and jar name. The pinned Geyser build is listed in the README.
 
 ## [Unreleased]
 
+### Changed
+- Target Geyser 2.12.2-SNAPSHOT and the Java 26.3 chunk palette format.
+- Re-home chunks into the active Bedrock dimension's section bounds, including worlds with a lower floor;
+  read the real bounds from the Java dimension registry and restore Geyser's bounds on detach.
+- `max-offset-blocks` now limits offsets in both directions.
+
+### Verification
+- Requires live tests with Bedrock, dimension transitions and Nullscape before production use.
+
 ## [2.0.0] - 2026-10-25
 
 Renamed from SkyWindow to Hauteur, with a new package, `groupId` and configuration location, so this is a

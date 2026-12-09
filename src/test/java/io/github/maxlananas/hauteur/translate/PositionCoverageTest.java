@@ -7,6 +7,7 @@ import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerAction;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PositionElement;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundDamageEventPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundEntityPositionSyncPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.player.ClientboundPlayerPositionPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundTeleportEntityPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.level.ServerboundAcceptTeleportationPacket;
@@ -34,6 +35,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PositionCoverageTest {
 
     private static final CommandYRewrite.Config NO_COMMANDS = new CommandYRewrite.Config(false, Set.of());
+
+    @Test
+    void positionSyncShiftsEndAndAllInterpolationSteps() {
+        var direct = new ClientboundEntityPositionSyncPacket(7, false, Vector3d.from(1, 500, 3),
+            null, 0, 0, false);
+        var shifted = (ClientboundEntityPositionSyncPacket) InboundYTransforms.apply(direct, -64);
+        assertEquals(564, shifted.getEndPosition().getY(), 0.0);
+        var steps = List.of(new ClientboundEntityPositionSyncPacket.PositionStep(Vector3d.from(1, 500, 3), 2),
+            new ClientboundEntityPositionSyncPacket.PositionStep(Vector3d.from(1, 520, 3), 4));
+        var stepped = new ClientboundEntityPositionSyncPacket(7, true, null, steps, 0, 0, false);
+        var result = (ClientboundEntityPositionSyncPacket) InboundYTransforms.apply(stepped, 64);
+        assertEquals(436, result.getSteps().get(0).position().getY(), 0.0);
+        assertEquals(456, result.getSteps().get(1).position().getY(), 0.0);
+        assertEquals(4, result.getSteps().get(1).tickOffset());
+        assertEquals(500, steps.get(0).position().getY(), 0.0);
+    }
 
     @Test
     void movementIsHeldNotTransmitted() {

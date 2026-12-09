@@ -88,8 +88,20 @@ public final class InboundYTransforms {
             return p.withPosition(shift(p.getPosition(), offset));
         }
         if (packet instanceof ClientboundEntityPositionSyncPacket p) {
-            Vector3d pos = p.getPosition();
-            return p.withPosition(Vector3d.from(pos.getX(), pos.getY() - offset, pos.getZ()));
+            if (p.getEndPosition() != null) {
+                Vector3d pos = p.getEndPosition();
+                return p.withEndPosition(Vector3d.from(pos.getX(), pos.getY() - offset, pos.getZ()));
+            }
+            if (p.getSteps() != null) {
+                var steps = new ArrayList<ClientboundEntityPositionSyncPacket.PositionStep>(p.getSteps().size());
+                for (var step : p.getSteps()) {
+                    Vector3d pos = step.position();
+                    steps.add(new ClientboundEntityPositionSyncPacket.PositionStep(
+                        Vector3d.from(pos.getX(), pos.getY() - offset, pos.getZ()), step.tickOffset()));
+                }
+                return p.withSteps(steps);
+            }
+            return packet;
         }
         if (packet instanceof ClientboundBlockEventPacket p) {
             return p.withPosition(shift(p.getPosition(), offset));
