@@ -159,7 +159,13 @@ def _emit_error(msg):
     one = str(msg).replace('%','%25').replace('\r','%0D').replace('\n','%0A')[:900]
     print(f'::error title=Integration probe::{one}', flush=True)
 
-def _dump_server_diagnostics(server):
+def _dump_server_diagnostics(server, client=None):
+    if client:
+        move_lines = [l.rstrip() for l in client.lines if 'move_player' in l or 'PACKET' in l]
+        tail = move_lines[-20:]
+        for i in range(0, len(tail), 4):
+            chunk = ' || '.join(tail[i:i+4])
+            _emit_error('CLIENT: ' + chunk)
     if not server:
         return
     interesting = []
@@ -168,7 +174,7 @@ def _dump_server_diagnostics(server):
         ll = l.lower()
         stripped = l.lstrip()
         if ('hauteur' in ll or 'error' in ll or 'exception' in ll or 'traceback' in ll
-                or 'caused by' in ll
+                or 'caused by' in ll or 'teleported' in ll or 'height window' in ll
                 or stripped.startswith('at ')
                 or stripped.startswith('... ')):
             interesting.append(l)
@@ -363,7 +369,7 @@ except Exception as e:
     tb = traceback.format_exc()
     for i in range(0, len(tb), 800):
         _emit_error('TRACE: ' + tb[i:i+800])
-    _dump_server_diagnostics(server)
+    _dump_server_diagnostics(server, client)
     raise
 finally:
     if client:
