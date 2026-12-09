@@ -81,8 +81,9 @@ public final class GeyserPlayerSession implements PlayerSession {
             return;
         }
         Entity player = session.getPlayerEntity();
-        for (Entity entity : session.getEntityCache().getEntitiesUnsafe().values()) {
-            if (entity == player || !entity.isValid()) {
+        java.util.Collection<Entity> entities = session.getEntityCache().getEntitiesUnsafe().values();
+        for (Entity entity : entities) {
+            if (entity == null || entity == player || !entity.isValid()) {
                 continue;
             }
             Vector3f pos = entity.position();
@@ -96,9 +97,13 @@ public final class GeyserPlayerSession implements PlayerSession {
             if (entity instanceof ItemFrameEntity || entity instanceof PaintingEntity) {
                 continue;
             }
-            Vector3f shifted = Vector3f.from(pos.getX(), pos.getY() + delta, pos.getZ());
-            entity.moveAbsolute(shifted, entity.getYaw(), entity.getPitch(), entity.getHeadYaw(),
-                entity.isOnGround(), true);
+            try {
+                Vector3f shifted = Vector3f.from(pos.getX(), pos.getY() + delta, pos.getZ());
+                entity.moveAbsolute(shifted, entity.getYaw(), entity.getPitch(), entity.getHeadYaw(),
+                    entity.isOnGround(), true);
+            } catch (Throwable t) {
+                session.getGeyser().getLogger().debug("[Hauteur] could not re-home entity " + entity.javaId() + ": " + t);
+            }
         }
         rehomeWaypoints(delta);
     }
