@@ -180,17 +180,18 @@ try:
     server.wait(lambda line: 'nullscape' in line.lower() and 'enabled' in line.lower(), 20,
                 label='nullscape enabled')
 
-    # Problem 1 regression: the world-manager wrapper must be installed. The old code failed when the
-    # Spigot bootstrap had not published the world manager yet at post-init.
-    server.wait(lambda line: '[Hauteur] world manager wrapped' in line, 30,
-                label='world manager wrapper installed')
-    if server.has(lambda line: 'could not wrap the platform world manager' in line):
-        raise AssertionError('World manager wrapper was not installed (regression of problem 1)')
-
     client = start_client('client')
     wait_spawn(client)
     server.command('gamemode creative HauteurBot')
     time.sleep(2)
+
+    # Problem 1 regression: the world-manager wrapper must be installed. The old code failed when the
+    # Spigot bootstrap had not published the world manager yet at post-init. Session init/join is the
+    # deterministic fallback, so check after the bot has connected.
+    server.wait(lambda line: '[Hauteur] world manager wrapped' in line, 45,
+                label='world manager wrapper installed')
+    if server.has(lambda line: 'could not wrap the platform world manager' in line):
+        raise AssertionError('World manager wrapper was not installed (regression of problem 1)')
 
     # Baseline: Overworld (vanilla bounds) should be a no-window pass-through.
     cursor = teleport(server, client, 'minecraft:overworld', 0, 100, 0, 101.62,
