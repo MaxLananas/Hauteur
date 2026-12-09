@@ -7,6 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      integration:
+        description: 'Run isolated Paper, Nullscape and headless Bedrock protocol integration probe'
+        type: boolean
+        default: false
       geyser_drift:
         description: 'Rebuild against the newest Geyser snapshot (drift probe)'
         type: boolean
@@ -87,3 +91,25 @@ jobs:
           name: surefire-reports
           path: target/surefire-reports
           if-no-files-found: ignore
+
+      - name: Set up Java 25 for isolated Minecraft server
+        if: ${{ inputs.integration == true }}
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: 25
+      - name: Run isolated Bedrock protocol integration probe
+        if: ${{ inputs.integration == true }}
+        env:
+          ITEST_DIR: ${{ runner.temp }}/hauteur-integration
+        run: |
+          set -euo pipefail
+          bash dev/integration/setup.sh
+          python3 dev/integration/run.py
+      - name: Upload isolated integration logs
+        if: ${{ always() && inputs.integration == true }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integration-logs
+          path: ${{ runner.temp }}/hauteur-integration/logs
+          if-no-files-found: warn
