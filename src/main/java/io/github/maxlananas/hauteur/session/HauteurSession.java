@@ -8,6 +8,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
@@ -109,6 +110,24 @@ public final class HauteurSession {
      */
     private volatile boolean windowDirty = true;
     /** Current height offset O: client Y = real Y - O. Written only by the window switch. */
+    private final Map<Integer, Integer> teleportFrames = new LinkedHashMap<>();
+
+    /** Store the frame Geyser used; the 26.3 teleport acknowledgement may be delayed across switches. */
+    public synchronized void rememberTeleportFrame(int id, int frameOffset) {
+        if (teleportFrames.size() >= 1024) {
+            teleportFrames.remove(teleportFrames.keySet().iterator().next());
+        }
+        teleportFrames.put(id, frameOffset);
+    }
+
+    public synchronized Integer takeTeleportFrame(int id) {
+        return teleportFrames.remove(id);
+    }
+
+    public synchronized void clearTeleportFrames() {
+        teleportFrames.clear();
+    }
+
     private volatile int offset;
     private volatile boolean attached;
     /** True from the flip of a window switch until its freeze ends. Outbound writes are held or dropped meanwhile. */

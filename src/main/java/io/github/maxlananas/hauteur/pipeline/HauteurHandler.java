@@ -29,6 +29,7 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.Clien
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundForgetLevelChunkPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundLevelChunkWithLightPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundSectionBlocksUpdatePacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.level.ServerboundAcceptTeleportationPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundMovePlayerPosPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundMovePlayerPosRotPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundPlayerActionPacket;
@@ -280,6 +281,9 @@ public final class HauteurHandler extends ChannelDuplexHandler {
 
     private void translateInbound(ChannelHandlerContext ctx, MinecraftPacket packet) {
         int offset = state.offset();
+        if (packet instanceof ClientboundPlayerPositionPacket position && appliesToPlayer()) {
+            state.rememberTeleportFrame(position.getId(), offset);
+        }
         if (offset == 0 || !appliesToPlayer()) {
             ctx.fireChannelRead(packet);
             return;
@@ -341,7 +345,11 @@ public final class HauteurHandler extends ChannelDuplexHandler {
                 return;
             }
             synchronized (freezeLock) {
-                if (state.frozen()) {
+                if (packet instanceof ServerboundAcceptTeleportationPacket ack && appliesToPlayer()) {
+                    Integer frame = state.takeTeleportFrame(ack.getId());
+                    int originalOffset = frame != null ? frame : state.offset();
+                    ctx.write(ack.withY(ack.getY() + originalOffset), promise);
+                } else if (state.frozen()) {
                     writeFrozen(ctx, packet, promise);
                 } else {
                     writeLive(ctx, packet, promise);
@@ -820,6 +828,7 @@ public final class HauteurHandler extends ChannelDuplexHandler {
         state.resetChunkCache();
         state.nextWorldGeneration();
         state.clearWindow();
+        state.clearTeleportFrames();
         state.setWindowDirty(true);
         resetTransition();
     }

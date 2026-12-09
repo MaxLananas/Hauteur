@@ -7,12 +7,15 @@ import io.netty.channel.ChannelDuplexHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.embedded.EmbeddedChannel;
 import org.cloudburstmc.math.vector.Vector3f;
+import org.cloudburstmc.math.vector.Vector3d;
 import org.cloudburstmc.math.vector.Vector3i;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerAction;
 import org.geysermc.mcprotocollib.protocol.data.game.level.LightUpdateData;
 import org.geysermc.mcprotocollib.protocol.data.game.level.block.BlockEntityInfo;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundTeleportEntityPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.player.ClientboundPlayerPositionPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.level.ServerboundAcceptTeleportationPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundBlockUpdatePacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundLevelChunkWithLightPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundMovePlayerPosPacket;
@@ -212,6 +215,22 @@ class HauteurHandlerTest {
     private static ClientboundLevelChunkWithLightPacket chunk(int x, int z) {
         return new ClientboundLevelChunkWithLightPacket(x, z, new byte[64], Map.of(), new BlockEntityInfo[0],
             new LightUpdateData(new BitSet(), new BitSet(), new BitSet(), new BitSet(), List.of(), List.of()));
+    }
+
+    @Test
+    void delayedTeleportAcknowledgementUsesTheFrameOfTheOriginalTeleport() {
+        Rig rig = new Rig(windowNeeded());
+        var teleport = new ClientboundPlayerPositionPacket(17, Vector3d.from(0, 200, 0), Vector3d.ZERO,
+            0f, 0f, List.of());
+        rig.channel.writeInbound(teleport);
+        var forwarded = (ClientboundPlayerPositionPacket) rig.channel.readInbound();
+        assertEquals(136, forwarded.getPosition().getY(), 0.0);
+        assertEquals(64, rig.state.offset());
+        rig.state.setOffset(-64); // the delayed Geyser confirmation outlived another window switch
+        rig.channel.writeOutbound(new ServerboundAcceptTeleportationPacket(17, 0, 136, 0, 0, 0));
+        var ack = (ServerboundAcceptTeleportationPacket) rig.channel.readOutbound();
+        assertEquals(200, ack.getY(), 0.0);
+        assertEquals(17, ack.getId());
     }
 
     @Test

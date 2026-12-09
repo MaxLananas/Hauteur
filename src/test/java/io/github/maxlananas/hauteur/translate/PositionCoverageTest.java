@@ -102,9 +102,18 @@ class PositionCoverageTest {
     }
 
     @Test
+    void teleportAcknowledgementContainsAClientFramePositionIn26_3() {
+        var ack = new ServerboundAcceptTeleportationPacket(7, 1, 42, 3, 10, 20);
+        var shifted = (ServerboundAcceptTeleportationPacket) OutboundYTransforms.apply(ack, -64, NO_COMMANDS);
+        assertEquals(-22, shifted.getY(), 0.0);
+        assertEquals(7, shifted.getId());
+        assertEquals(10, shifted.getYRot(), 0e-6);
+    }
+
+    @Test
     void packetsWithoutAbsoluteYPassThroughFreeze() {
         assertEquals(OutboundYTransforms.FrozenDisposition.TRANSMIT,
-            OutboundYTransforms.frozenDisposition(new ServerboundAcceptTeleportationPacket(7)));
+            OutboundYTransforms.frozenDisposition(new ServerboundAcceptTeleportationPacket(7, 1, 42, 3, 0, 0)));
     }
 
     @Test
@@ -127,13 +136,13 @@ class PositionCoverageTest {
     void blockPositionIsExposedForEveryBlockActionAndNullOtherwise() {
         var dig = new ServerboundPlayerActionPacket(PlayerAction.START_DIGGING, Vector3i.from(4, 600, 5), Direction.UP, 0);
         assertEquals(Vector3i.from(4, 600, 5), OutboundYTransforms.blockPosition(dig));
-        assertNull(OutboundYTransforms.blockPosition(new ServerboundAcceptTeleportationPacket(7)));
+        assertNull(OutboundYTransforms.blockPosition(new ServerboundAcceptTeleportationPacket(7, 1, 42, 3, 0, 0)));
     }
 
     @Test
     void movementYIsNaNForPacketsWithoutAbsoluteY() {
         assertEquals(12.5, OutboundYTransforms.movementY(new ServerboundMovePlayerPosRotPacket(true, false, 1, 12.5, 3, 90f, 10f)));
-        assertTrue(Double.isNaN(OutboundYTransforms.movementY(new ServerboundAcceptTeleportationPacket(7))));
+        assertTrue(Double.isNaN(OutboundYTransforms.movementY(new ServerboundAcceptTeleportationPacket(7, 1, 42, 3, 0, 0))));
     }
 
     @Test

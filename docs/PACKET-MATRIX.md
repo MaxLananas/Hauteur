@@ -55,7 +55,7 @@ validation are still required. Follow [CONTRIBUTING.md](../CONTRIBUTING.md).
 | `ServerboundTestInstanceBlockActionPacket` | pos | A | Hold |
 | `ServerboundChatCommandSignedPacket` | command | Rewrites the first position triple of allowlisted commands, only when unsigned | Drop when unsigned; transmit when signed |
 | `ServerboundInteractPacket` | location | R (offset within the entity) | Transmit |
-| `ServerboundAcceptTeleportationPacket` | id | - | Transmit |
+| `ServerboundAcceptTeleportationPacket` | id and position | A; uses the offset captured when the teleport was forwarded, even if the window moved before Geyser sends the delayed acknowledgement | Transmit |
 | `ServerboundSetCommandMinecartPacket` | command, flag | - (no position on the wire) | Transmit |
 | Other serverbound packets (inventory, chat, containers, abilities, input, ...) | - | - | Transmit |
 
