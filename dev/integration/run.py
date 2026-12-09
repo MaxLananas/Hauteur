@@ -160,27 +160,40 @@ def _emit_error(msg):
     print(f'::error title=Integration probe::{one}', flush=True)
 
 def _dump_server_diagnostics(server, client=None):
+    if server:
+        # High priority: Hauteur errors / exceptions / quarantines / stack traces.
+        priority = []
+        for line in server.lines:
+            l = line.rstrip()
+            ll = l.lower()
+            stripped = l.lstrip()
+            if ('[hauteur]' in ll and ('error' in ll or 'warn' in ll or 'exception' in ll or 'quarantin' in ll))                     or ('exception' in ll) or ('caused by' in ll)                     or ('at io.github.maxlananas' in l)                     or (stripped.startswith('at ') and 'hauteur' in ll):
+                priority.append(l)
+        for i in range(0, min(len(priority), 30), 3):
+            chunk = ' || '.join(priority[i:i+3])
+            _emit_error('SRV-ERR: ' + chunk)
     if client:
-        move_lines = [l.rstrip() for l in client.lines if 'move_player' in l or 'PACKET' in l]
-        tail = move_lines[-20:]
-        for i in range(0, len(tail), 4):
-            chunk = ' || '.join(tail[i:i+4])
-            _emit_error('CLIENT: ' + chunk)
+        move_lines = [l.rstrip() for l in client.lines if 'move_player' in l]
+        tail = move_lines[-30:]
+        for i in range(0, len(tail), 5):
+            chunk = ' || '.join(tail[i:i+5])
+            _emit_error('CLIENT-MOVE: ' + chunk)
+        pkt_lines = [l.rstrip() for l in client.lines if 'PACKET' in l]
+        tail2 = pkt_lines[-10:]
+        for i in range(0, len(tail2), 5):
+            chunk = ' || '.join(tail2[i:i+5])
+            _emit_error('CLIENT-PKT: ' + chunk)
     if not server:
         return
     interesting = []
     for line in server.lines:
         l = line.rstrip()
         ll = l.lower()
-        stripped = l.lstrip()
-        if ('hauteur' in ll or 'error' in ll or 'exception' in ll or 'traceback' in ll
-                or 'caused by' in ll or 'teleported' in ll or 'height window' in ll
-                or stripped.startswith('at ')
-                or stripped.startswith('... ')):
+        if 'hauteur' in ll or 'height window' in ll or 'teleported' in ll:
             interesting.append(l)
-    tail_lines = interesting[-60:]
-    for i in range(0, len(tail_lines), 6):
-        chunk = ' || '.join(tail_lines[i:i+6])
+    tail_lines = interesting[-30:]
+    for i in range(0, len(tail_lines), 5):
+        chunk = ' || '.join(tail_lines[i:i+5])
         _emit_error('SERVER: ' + chunk)
 
 server = client = None
