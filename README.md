@@ -119,8 +119,10 @@ These are current, tested-or-documented facts, not promises:
   the Bedrock player metadata at login and respawn. Hauteur resets the offset in `startNewWorld` before it forwards
   those packets, so the value is in the real frame. A later window switch does not change it. Whether the compass or
   the death screen then disagrees with the shifted player position has not been tested live.
-- **World reads for collision and containers depend on the wrapper.** If the world-manager wrapper cannot be
-  installed, `/hauteur doctor` reports it, and direct world reads inside Geyser may disagree with the window.
+- **World reads for collision and containers depend on the wrapper.** On the Paper/Geyser integration test,
+  the wrapper did not install because Geyser's world manager was not initialized when the extension started.
+  `/hauteur doctor` reports its status. Direct world reads may disagree with the window; collision and container
+  behaviour at shifted heights is therefore not reliable on this setup.
 - **Not translated:** packets without an absolute Y (the server's own `ChunksBiomes` payload is ignored by
   Geyser and not windowed), test-block debugging packets, and signed chat commands (rewriting would break
   their signature). See [PACKET-MATRIX.md](docs/PACKET-MATRIX.md).

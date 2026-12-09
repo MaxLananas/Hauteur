@@ -76,7 +76,7 @@ try:
     cfg.write_text(config)
     server = Process('server', ['java', '-Xms512M', '-Xmx2G', '-jar', 'paper.jar', 'nogui'], root)
     server.wait(lambda line: 'Done (' in line and 'For help' in line, 300)
-    server.wait(lambda line: 'Started Geyser on UDP port' in line, 90)
+    server.wait(lambda line: 'Started Geyser on ' in line, 90)
     server.command('datapack list enabled')
     server.wait(lambda line: 'nullscape' in line.lower() and 'enabled' in line.lower(), 20)
     server.wait(lambda line: '[Hauteur] windowed height support active' in line, 20)

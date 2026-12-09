@@ -64,8 +64,9 @@ or survival during normal play. Those still require the staging procedure below.
 
 ### What the JUnit suite does not cover
 
-- The reflective installation of the world-manager wrapper (`HauteurCore.installShiftedWorldManager`) and the reload
-  paths are not tested. They need a running Geyser. `ShiftedWorldManagerTest` tests the wrapper's read logic, with
+- The Paper integration probe has shown that the world-manager wrapper is not installed at startup: Geyser's
+  Spigot world manager is still null when the extension starts. Direct collision/container reads may consequently
+  use incorrect heights. The reload paths are not tested. `ShiftedWorldManagerTest` tests the wrapper's read logic, with
   a stand-in delegate and both regimes (real world, session cache), not Geyser's own managers. `GeyserPlayerSession`
   and `GeyserDiagnostics` are thin delegations and are checked only by compilation and the manual procedure.
 - The optional integration probe exercises a real Geyser packet stream through a headless protocol client, but not
