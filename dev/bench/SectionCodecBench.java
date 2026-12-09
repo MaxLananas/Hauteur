@@ -18,13 +18,13 @@ public final class SectionCodecBench {
         o.write(blockBits);
         varint(o, paletteSize);
         for (int i = 0; i < paletteSize; i++) varint(o, 1 + r.nextInt(3000));
-        int longs = (256 * blockBits + 63) / 64;
-        varint(o, longs);
+        int valuesPerLong = 64 / blockBits;
+        int longs = (4096 + valuesPerLong - 1) / valuesPerLong;
         for (int i = 0; i < longs * 8; i++) o.write(r.nextInt(256));
         // biome palette: 4x4x4 cells; the list-bits limit is 3, so 3-bit palettes carry an id list
         if (dense) {
             o.write(3); varint(o, 4); for (int i = 0; i < 4; i++) varint(o, 1 + r.nextInt(60));
-            varint(o, 3); for (int i = 0; i < 24; i++) o.write(r.nextInt(256));
+            for (int i = 0; i < 32; i++) o.write(r.nextInt(256));
         } else {
             o.write(0); varint(o, 1);     // singleton biome
         }

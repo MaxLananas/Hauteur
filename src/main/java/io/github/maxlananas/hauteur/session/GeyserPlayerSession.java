@@ -13,6 +13,16 @@ public final class GeyserPlayerSession implements PlayerSession {
     }
 
     @Override
+    public void setChunkBounds(int minY, int height) {
+        var cache = session.getChunkCache();
+        if (cache.getChunkMinY() != minY / 16 || cache.getChunkHeightY() != height / 16) {
+            cache.clear();
+            cache.setMinY(minY);
+            cache.setHeightY(height);
+        }
+    }
+
+    @Override
     public String bedrockUsername() {
         return session.bedrockUsername();
     }

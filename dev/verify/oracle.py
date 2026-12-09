@@ -65,7 +65,7 @@ def read_varint(data, p):
             return value, p + i + 1
     raise FormatError("varint too long")
 
-def skip_palette(data, p, max_list_bits):
+def skip_palette(data, p, max_list_bits, size):
     bits = read_u8(data, p)
     p += 1
     if bits == 0:
@@ -78,8 +78,11 @@ def skip_palette(data, p, max_list_bits):
             raise FormatError("negative palette size")
         for _ in range(count):
             _, p = read_varint(data, p)
-    long_count, p = read_varint(data, p)
-    if long_count < 0 or long_count * 8 > len(data) - p:
+    if bits > 32:
+        raise FormatError("invalid palette width")
+    values_per_long = 64 // bits
+    long_count = (size + values_per_long - 1) // values_per_long
+    if long_count * 8 > len(data) - p:
         raise FormatError("storage oob")
     return p + long_count * 8
 
@@ -87,8 +90,8 @@ def section_length(data, offset):
     p = offset + 4
     if p > len(data):
         raise FormatError("header oob")
-    p = skip_palette(data, p, BLOCK_MAX_PALETTE_BITS)
-    p = skip_palette(data, p, BIOME_MAX_PALETTE_BITS)
+    p = skip_palette(data, p, BLOCK_MAX_PALETTE_BITS, 4096)
+    p = skip_palette(data, p, BIOME_MAX_PALETTE_BITS, 64)
     if p > len(data):
         raise FormatError("section oob")
     return p - offset
@@ -142,7 +145,7 @@ def gen_singleton(block_id=0, biome_id=0):
 def gen_global(long_count=256, block_count=0):
     out = struct.pack(">hh", block_count, 0)
     out += bytes([9])  # global block palette
-    out += varint(long_count) + bytes(8 * long_count)
+    out += bytes(8 * ((4096 + 6) // 7))
     out += bytes([0]) + varint(0)  # biome singleton
     return out
 
@@ -151,7 +154,7 @@ def gen_list(palette, storage_words=3):
     out += bytes([4]) + varint(len(palette))
     for pid in palette:
         out += varint(pid)
-    out += varint(storage_words) + bytes(8 * storage_words)
+    out += bytes(8 * 256)
     out += bytes([0]) + varint(0)
     return out
 
@@ -352,11 +355,11 @@ def property_reachable_top_formula():
     assert min(320 - 1, C_MIN + C_H - 1 + 0) == 319
 
 def property_section_size_bounds():
-    """A global section has the canonical 1.21 size (4 + 1 + 1 + 2048 + 1 + 1),
+    """A 26.3 global section uses implicit storage length,
     and a full-size 126-section air payload is what a sparse chunk costs the cache."""
     g = gen_global()
-    # header(4) + bits(1) + varint(256)=2 + 2048 storage + biome bits(1) + id(1)
-    assert len(g) == 4 + 1 + (2 + 8 * 256) + 1 + 1, len(g)
+    # header(4) + bits(1) + implicit 9-bit storage + biome bits(1) + id(1)
+    assert len(g) == 4 + 1 + 8 * ((4096 + 6) // 7) + 1 + 1, len(g)
     s = gen_singleton()
     assert len(s) == 8
     sparse = 126 * len(s)

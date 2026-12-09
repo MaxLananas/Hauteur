@@ -32,8 +32,7 @@ class SectionCodecTest {
         for (int id : paletteIds) {
             out.write(id & 0x7F);
         }
-        out.write(storage.length); // storage long count (helper: <128)
-        for (int unused : storage) {
+        for (int i = 0; i < 256; i++) {
             out.write(new byte[8], 0, 8);
         }
         // biome palette: singleton plains
@@ -46,8 +45,7 @@ class SectionCodecTest {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         out.write(new byte[] {0, 1, 0, 0}, 0, 4); // fluid count 256?? value not parsed, just preserved
         out.write(9); // block bits > max palette bits (8) => global palette, no id list
-        writeVarInt(out, longCount);
-        for (int i = 0; i < longCount; i++) {
+        for (int i = 0; i < (4096 + 6) / 7; i++) {
             out.write(new byte[8], 0, 8);
         }
         out.write(0); // biome singleton
@@ -75,6 +73,32 @@ class SectionCodecTest {
             at += p.length;
         }
         return out;
+    }
+
+    @Test
+    void sectionLengthsMatchMcProtocolLib26_3Decoder() {
+        for (int bits = 1; bits <= 16; bits++) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            out.writeBytes(new byte[4]);
+            out.write(bits);
+            if (bits <= 8) {
+                out.write(1);
+                out.write(0);
+            }
+            int perLong = 64 / bits;
+            out.writeBytes(new byte[8 * ((4096 + perLong - 1) / perLong)]);
+            out.write(0);
+            out.write(0);
+            byte[] section = out.toByteArray();
+            assertEquals(section.length, SectionCodec.sectionLength(section, 0), "bits=" + bits);
+            var buf = io.netty.buffer.Unpooled.wrappedBuffer(section);
+            try {
+                org.geysermc.mcprotocollib.protocol.codec.MinecraftTypes.readChunkSection(buf, 65536, 64);
+                assertEquals(0, buf.readableBytes(), "MCProtocolLib mismatch at bits=" + bits);
+            } finally {
+                buf.release();
+            }
+        }
     }
 
     @Test

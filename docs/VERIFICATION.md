@@ -8,7 +8,7 @@ Java-side logic. It is not evidence of how a Bedrock client behaves.
 | Check | Command | Where it runs | What it proves |
 |---|---|---|---|
 | Coordinate and codec oracle | `python3 dev/verify/oracle.py 5` | CI (`build.yml`), any machine | Python mirror of `WindowRules` and `SectionCodec`: round trips, reachable-window formula, switch cadence, reslice semantics, malformed-input behaviour. Five randomized rounds. |
-| Compile and JUnit | `./mvnw -B verify` (JDK 21, Maven 3.9.11 through the wrapper) | CI, on every push | Compiles against Geyser `2.11.2-SNAPSHOT` (resolved from the OpenGeyser repository) and runs the JUnit suite. |
+| Compile and JUnit | `./mvnw -B verify` (JDK 21, Maven 3.9.11 through the wrapper) | CI, on every push | Compiles against Geyser `2.12.2-SNAPSHOT` (resolved from the OpenGeyser repository) and runs the JUnit suite. |
 | Python tooling tests | `python3 -m unittest discover -s dev/verify -p 'test_*.py'` and the same for `dev/release` | CI (`build.yml`), any machine | The Surefire summary (unreadable reports, table escaping, usage errors) and the release check (SNAPSHOT, tag form, changelog bounds, exit codes). |
 | Benchmark smoke | `javac` on `SectionCodec` and `dev/bench/SectionCodecBench.java`, then a 50-iteration run | CI | The benchmark still builds and its payloads still parse without anomaly. It is not a timing; see the Measured section. |
 | Test summary | `dev/verify/surefire_summary.py` | CI job summary | Per-suite counts read from the Surefire XML. Skipped tests must be justified. An unreadable report is named and excluded from the totals. |

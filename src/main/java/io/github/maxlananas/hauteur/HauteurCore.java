@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit;
  */
 public final class HauteurCore implements PipelineSettings {
     /** What the packet-shape assumptions in docs/ have been verified against; shown by /hauteur doctor. */
-    public static final String TESTED_AGAINST = "Geyser 2.11.2-SNAPSHOT @ 2026-09-08; docs/PACKET-MATRIX.md carries the audit details";
+    public static final String TESTED_AGAINST = "target: Geyser 2.12.2-SNAPSHOT / Java 26.3; live verification still required";
 
     private final HauteurExtension extension;
     private final Map<GeyserSession, HauteurSession> states = new ConcurrentHashMap<>();
@@ -348,11 +348,11 @@ public final class HauteurCore implements PipelineSettings {
 
     private HauteurSession.WindowConfig recomputeWindow(GeyserSession session) {
         try {
-            // ChunkCache exposes SECTION units; the window math works in block units end to end.
-            int javaMinSection = session.getChunkCache().getChunkMinY();
-            int javaSectionCount = session.getChunkCache().getChunkHeightY();
-            int javaMinY = javaMinSection * 16;
-            int javaMaxY = javaMinY + javaSectionCount * 16;
+            // The cache may already be configured in client space: the dimension registry is the
+            // authoritative source of the server bounds, including after a respawn.
+            var javaDimension = session.getDimensionType();
+            int javaMinY = javaDimension.minY();
+            int javaMaxY = javaMinY + javaDimension.height();
             BedrockDimension dimension = session.getBedrockDimension();
             return HauteurSession.WindowConfig.of(javaMinY, javaMaxY,
                 dimension.minY(), dimension.height(), config.maxOffsetBlocks);

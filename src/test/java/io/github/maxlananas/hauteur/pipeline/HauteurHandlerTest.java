@@ -197,8 +197,8 @@ class HauteurHandlerTest {
     }
 
     private static HauteurSession.WindowConfig windowNotNeeded() {
-        // Java [-64, 320) against [0, 320) with no room for offsets: windowing is not needed.
-        return HauteurSession.WindowConfig.of(-64, 320, 0, 320, 0);
+        // The client range contains the complete Java dimension.
+        return HauteurSession.WindowConfig.of(-64, 320, -64, 384, 0);
     }
 
     private static ClientboundLevelChunkWithLightPacket chunk(int x, int z) {

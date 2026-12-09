@@ -8,6 +8,9 @@ import org.cloudburstmc.math.vector.Vector3f;
  * runtime.
  */
 public interface PlayerSession {
+    /** Reconfigure Geyser's per-session chunk section coordinates before forwarding chunk packets. */
+    default void setChunkBounds(int minY, int height) { }
+
     String bedrockUsername();
 
     boolean isSpawned();

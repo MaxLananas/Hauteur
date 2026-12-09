@@ -30,7 +30,7 @@ Status: **experimental**. The translation logic is covered by automated tests an
 |---|---|---|
 | Java | 21 | Used by CI (Temurin 21). |
 | Maven | 3.9.11 | Provided by the Maven Wrapper (`./mvnw`); CI and release use it. A local Maven 3.9+ also works. |
-| Geyser | `2.11.2-SNAPSHOT` (`geyser.version` in `pom.xml`) | The API surface in use was checked against the Geyser and MCProtocolLib sources of that snapshot. |
+| Geyser | `2.12.2-SNAPSHOT` (`geyser.version` in `pom.xml`) | Development target for Minecraft Java 26.3; use a matching Geyser build. Live compatibility is not yet verified. |
 | Server | A Geyser-supported platform (Spigot/Paper, Fabric, Velocity, BungeeCord, standalone) | Windowing is exercised by automated tests only. No live server has been tested for any platform. |
 | Bedrock client | Current release | Not tested in this repository. |
 
@@ -95,9 +95,9 @@ These are current, tested-or-documented facts, not promises:
 - **Not verified on a real Bedrock client.** Automated tests cover the Java-side translation and the decision
   logic only. Freeze timing, client adoption of the snap and visual results need the manual procedure in
   [VERIFICATION.md](docs/VERIFICATION.md).
-- **Custom dimension bounds are not fully supported.** Signed offsets can move the window below the client floor,
-  but shifted chunks are constrained by Geyser’s Java dimension section array and may be clipped. Nullscape and
-  dimension transitions have not been validated on a live client.
+- **Custom dimensions and Nullscape are not verified on a live client.** Hauteur uses the current dimension’s
+  Java and Bedrock bounds for the window, including negative heights, but datapack interactions and dimension
+  transitions still need the staging checks below.
 - **Client adoption is inferred from time.** Hauteur does not receive an acknowledgement that the Bedrock client
   has adopted a new frame. The freeze lasts `freeze-ms`, and held packets are resolved by plausibility.
 - **Ambiguous packets are dropped.** When a switch is small (for example a clamp at the world edge) and both

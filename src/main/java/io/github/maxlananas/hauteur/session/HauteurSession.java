@@ -48,7 +48,7 @@ public final class HauteurSession {
         }
 
         public WindowedChunks.Params chunkParams(int offset) {
-            return WindowedChunks.Params.of(offset, javaMinY, javaMaxY - javaMinY);
+            return WindowedChunks.Params.of(offset, javaMinY, javaMaxY - javaMinY, clientMinY, clientHeight);
         }
 
         /** Whether a client-space Y is inside the window the Bedrock client can display. */
@@ -392,11 +392,18 @@ public final class HauteurSession {
      * previous snapshot is kept: a transient read failure must not switch windowing off while the client is
      * shifted, because the packets would then pass untranslated in the wrong frame.
      */
-    public void refreshWindow() {
+    public boolean refreshWindow() {
         WindowConfig next = windowConfigSource.recompute();
-        if (next != null) {
-            this.window = next;
+        if (next == null) {
+            return false;
         }
+        this.window = next;
+        return true;
+    }
+
+    /** A respawn invalidates the old world's bounds before the new registry entry is loaded. */
+    public void clearWindow() {
+        window = null;
     }
 
     public void resetChunkCache() {

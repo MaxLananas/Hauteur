@@ -107,6 +107,7 @@ public final class HauteurHandler extends ChannelDuplexHandler {
         // If the login phase already passed while attach() was still retrying, pick up the dimension
         // bounds now; the position packets that follow drive the rest.
         state.refreshWindow();
+        configureChunkBounds();
     }
 
     @Override
@@ -131,19 +132,24 @@ public final class HauteurHandler extends ChannelDuplexHandler {
      */
     private void returnToRealSpace(ChannelHandlerContext ctx) {
         HauteurSession.WindowConfig w = state.window();
-        if (state.offset() == 0 || w == null || !w.needed() || !ctx.channel().isActive()) {
+        if (w == null || !w.needed()) {
+            return;
+        }
+        session.setChunkBounds(w.javaMinY(), w.javaMaxY() - w.javaMinY());
+        if (!ctx.channel().isActive()) {
             return;
         }
         synchronized (freezeLock) {
             double realY = state.lastSeenRealY();
+            boolean wasShifted = state.offset() != 0;
             held.clearAndComplete(); // released before the snap: their promises complete, the frame is gone
             state.clearGhostReverts();
             state.setFrozen(false);
             state.setOffset(0);
             state.setFrozenFrameOffset(0);
             if (session.hasPlayerEntity()) {
-                replayWorld(w, 0);
-                if (session.isSpawned()) {
+                replayWorld(w, 0, true);
+                if (session.isSpawned() && wasShifted) {
                     injectPlayerSnap(realY, 0);
                 }
             }
@@ -228,7 +234,7 @@ public final class HauteurHandler extends ChannelDuplexHandler {
         }
         state.countBudgetEvictions();
         int offset = state.offset();
-        if (offset != 0 && applies) {
+        if (applies) {
             WindowedChunks.Outcome windowed = WindowedChunks.window(chunk, w.chunkParams(offset));
             if (windowed.anomaly()) {
                 state.count(HauteurSession.Stat.CHUNK_ANOMALIES);
@@ -727,13 +733,19 @@ public final class HauteurHandler extends ChannelDuplexHandler {
      * block-entity changes journaled since it arrived, so that edits made before the switch survive it.
      */
     private void replayWorld(HauteurSession.WindowConfig w, int target) {
+        replayWorld(w, target, false);
+    }
+
+    private void replayWorld(HauteurSession.WindowConfig w, int target, boolean restoreJavaBounds) {
         Vector3f p = session.playerPosition();
         // Floor, not truncation: for x in (-1, 0) the truncated block coordinate would sort chunk 0 before chunk -1.
         int blockX = (int) Math.floor(p.getX());
         int blockZ = (int) Math.floor(p.getZ());
         for (ChunkCache.Entry entry : state.chunkCache().nearestFirst(blockX, blockZ)) {
             try {
-                WindowedChunks.Outcome windowed = WindowedChunks.window(entry.packet(), w.chunkParams(target));
+                WindowedChunks.Outcome windowed = WindowedChunks.window(entry.packet(), restoreJavaBounds
+                    ? WindowedChunks.Params.of(target, w.javaMinY(), w.javaMaxY() - w.javaMinY())
+                    : w.chunkParams(target));
                 if (windowed.anomaly()) {
                     state.count(HauteurSession.Stat.CHUNK_ANOMALIES);
                 } else {
@@ -779,9 +791,16 @@ public final class HauteurHandler extends ChannelDuplexHandler {
     }
 
     private void refreshWindowIfDirty() {
-        if (state.windowDirty()) {
+        if (state.windowDirty() && state.refreshWindow()) {
             state.setWindowDirty(false);
-            state.refreshWindow();
+            configureChunkBounds();
+        }
+    }
+
+    private void configureChunkBounds() {
+        HauteurSession.WindowConfig w = state.window();
+        if (w != null && w.needed()) {
+            session.setChunkBounds(w.clientMinY(), w.clientHeight());
         }
     }
 
@@ -792,6 +811,7 @@ public final class HauteurHandler extends ChannelDuplexHandler {
     private void startNewWorld() {
         state.resetChunkCache();
         state.nextWorldGeneration();
+        state.clearWindow();
         state.setWindowDirty(true);
         resetTransition();
     }

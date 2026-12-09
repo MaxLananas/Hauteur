@@ -8,22 +8,20 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.Clien
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Rebuilds a {@code ClientboundLevelChunkWithLight} packet so that its contents appear at
- * {@code realY - offset} while staying inside the section array of the REAL dimension. Geyser maps
- * payload slot {@code w} to client subchunk {@code w + javaMinSection - clientMinSection}, so moving
- * each section to {@code w = r - offset/16} lands every block at exactly {@code realY - offset} in
- * client space - which is what the rest of Geyser (block entities, chunk cache, subchunk indices) then
- * consistently works with.
- */
+/** Rebuilds Java chunks in the Bedrock-visible section range used by Geyser's chunk cache. */
 public final class WindowedChunks {
     private WindowedChunks() {
     }
 
-    public record Params(int offset, int javaMinY, int sectionCount) {
-        /** {@code javaHeightY} in blocks; Geyser's per-chunk section array has {@code height/16} slots. */
+    public record Params(int offset, int javaMinY, int sectionCount, int outputMinY, int outputSectionCount) {
+        /** Legacy same-bounds reslice, also used when restoring the Java frame. */
         public static Params of(int offset, int javaMinY, int javaHeightY) {
-            return new Params(offset, javaMinY, Math.max(1, javaHeightY / WindowRules.SECTION));
+            return of(offset, javaMinY, javaHeightY, javaMinY, javaHeightY);
+        }
+
+        public static Params of(int offset, int javaMinY, int javaHeightY, int outputMinY, int outputHeightY) {
+            return new Params(offset, javaMinY, Math.max(1, javaHeightY / WindowRules.SECTION),
+                outputMinY, Math.max(1, outputHeightY / WindowRules.SECTION));
         }
     }
 
@@ -37,9 +35,9 @@ public final class WindowedChunks {
      * exception on Geyser's packet thread. The flag reports that normalization happened.
      */
     public static Outcome window(ClientboundLevelChunkWithLightPacket packet, Params p) {
-        int shiftSections = p.offset() >> 4;
+        int shiftSections = (p.outputMinY() + p.offset() - p.javaMinY()) >> 4;
         SectionCodec.Result resliced =
-            SectionCodec.resliceTolerant(packet.getChunkData(), p.sectionCount(), shiftSections, p.sectionCount());
+            SectionCodec.resliceTolerant(packet.getChunkData(), p.sectionCount(), shiftSections, p.outputSectionCount());
         BlockEntityInfo[] out = shiftBlockEntities(packet.getBlockEntities(), p);
         ClientboundLevelChunkWithLightPacket w = packet.withChunkData(resliced.data());
         if (out != null) {
@@ -56,11 +54,14 @@ public final class WindowedChunks {
      * @return the replacement array, or null when nothing needed changing
      */
     public static BlockEntityInfo[] shiftBlockEntities(BlockEntityInfo[] input, Params p) {
-        if (p.offset() == 0 || input.length == 0) {
+        if (input.length == 0) {
             return null;
         }
-        int maxIndex = p.sectionCount();
-        int javaMinSection = p.javaMinY() >> 4;
+        if (p.offset() == 0 && p.outputMinY() == p.javaMinY() && p.outputSectionCount() == p.sectionCount()) {
+            return null;
+        }
+        int maxIndex = p.outputSectionCount();
+        int javaMinSection = p.outputMinY() >> 4;
         List<BlockEntityInfo> kept = new ArrayList<>(input.length);
         for (BlockEntityInfo info : input) {
             int shiftedY = info.getY() - p.offset();

@@ -9,8 +9,8 @@ package io.github.maxlananas.hauteur.chunk;
  * {@code short blockCount, short fluidCount, dataPalette(blocks), dataPalette(biomes)}. A data palette
  * is {@code ubyte bitsPerEntry}; 0 means a singleton palette (one varint id, no storage); otherwise an
  * optional varint-prefixed palette id list (absent for global palettes, i.e. when bitsPerEntry exceeds
- * the palette type's maximum) followed by fixed-size long-array storage (varint long count, then that
- * many 8-byte longs). This mirrors {@code MinecraftTypes.readChunkSection}/{@code writeDataPalette} of
+ * the palette type's maximum) followed by fixed-size long-array storage (no length prefix in 26.3; the number of
+ * longs is derived from the palette width and the number of entries). This mirrors {@code MinecraftTypes.readChunkSection}/{@code writeDataPalette} of
  * mcprotocollib, which is the decoder Geyser itself feeds this payload to.</p>
  *
  * <p>Reslicing a windowed chunk therefore only needs the byte extent of each section, not the block
@@ -54,8 +54,8 @@ public final class SectionCodec {
             throw new FormatException("section header out of bounds");
         }
         int pos = offset + 4; // block count + fluid count
-        pos = skipPalette(data, pos, BLOCK_MAX_PALETTE_BITS);
-        pos = skipPalette(data, pos, BIOME_MAX_PALETTE_BITS);
+        pos = skipPalette(data, pos, BLOCK_MAX_PALETTE_BITS, 4096);
+        pos = skipPalette(data, pos, BIOME_MAX_PALETTE_BITS, 64);
         if (pos > data.length) {
             throw new FormatException("section exceeds payload bounds");
         }
@@ -118,7 +118,7 @@ public final class SectionCodec {
         return new Result(out, parsed, anomaly);
     }
 
-    private static int skipPalette(byte[] data, int pos, int maxListBits) {
+    private static int skipPalette(byte[] data, int pos, int maxListBits, int size) {
         int bitsPerEntry = readUnsignedByte(data, pos++);
         if (bitsPerEntry == 0) {
             // Singleton palette: one state id, no storage. One scan.
@@ -137,14 +137,15 @@ public final class SectionCodec {
                 pos = skipVarint(data, pos);
             }
         }
-        // Fixed-size long array storage.
-        long longs = readVarintScan(data, pos);
-        pos = (int) (longs >>> 32);
-        long bytes = ((int) longs) * 8L; // the int cast keeps the low 32 bits, as before
-        if (bytes < 0 || bytes > data.length - pos) {
+        if (bitsPerEntry > 32) {
+            throw new FormatException("invalid palette width");
+        }
+        int valuesPerLong = 64 / bitsPerEntry;
+        int bytes = ((size + valuesPerLong - 1) / valuesPerLong) * 8;
+        if (bytes > data.length - pos) {
             throw new FormatException("storage array out of bounds");
         }
-        return pos + (int) bytes;
+        return pos + bytes;
     }
 
     private static int readUnsignedByte(byte[] data, int pos) {

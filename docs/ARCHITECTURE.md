@@ -19,8 +19,8 @@ realY   = clientY + O    (Java server)
 - The target offset centres the player in the window: `O* = clamp(snap16(realY - center), Omin, Omax)`.
   Implemented in `window/WindowRules`, mirrored in `dev/verify/oracle.py`.
 - `Omin = min(0, floor16(javaMinY - clientMinY))` allows a negative offset for worlds below the client floor.
-  The resliced chunk still has the original Java dimension bounds, which can clip shifted sections outside those bounds;
-  signed offsets alone do not guarantee support for arbitrary dimension layouts.
+  While windowing is active, the per-session Geyser chunk cache uses Bedrock bounds and the Java chunk is resliced
+  into that range, including padded air; the Java dimension registry remains the source of real-world bounds.
 - If the real dimension fits the client window, `WindowConfig.needed` is false and the pipeline does nothing
   except watch login and respawn.
 
