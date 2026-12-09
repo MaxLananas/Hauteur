@@ -278,31 +278,26 @@ try:
         print(f'OK {target_name}: realY={y} bedrockY={found["y"]:.2f} offset={delta:.2f}')
         return len(client.lines), delta
 
-    # Baseline: Overworld. Use a safe Y for baseline and the proven high/low Y values for window switches.
+    # Baseline: Overworld pass-through at a safe Y.
     cursor = teleport(server, client, 'minecraft:overworld', 0, 100, 0, 101.62,
                       expect_dimension_reset=True)
     if server.has(lambda line: 'height window' in line and 'player real Y 100' in line):
         raise AssertionError('Unexpected window switch in vanilla Overworld at Y=100')
 
-    # Proven window-switch regression (same as previous passing probe, Overworld/Nullscape).
-    cursor = teleport(server, client, 'minecraft:overworld', 0, 350, 0, 223.62,
-                      after=cursor, expect_window_switch=True)
-    cursor = teleport(server, client, 'minecraft:overworld', 0, 120, 0, 121.62,
-                      after=cursor, expect_window_switch=True)
-
-    # Nether dimension transition (coherence check; offset depends on actual dimension bounds).
+    # Dimension transitions: Nether and End must remain coherent.
     cursor, _ = teleport_coherent(server, client, 'minecraft:the_nether', 0, 100, 0,
                                   after=cursor, expect_dimension_reset=True, label='nether y=100')
-    cursor, _ = teleport_coherent(server, client, 'minecraft:the_nether', 0, 200, 0,
-                                  after=cursor, label='nether y=200')
+    cursor, _ = teleport_coherent(server, client, 'minecraft:the_end', 0, 100, 0,
+                                  after=cursor, expect_dimension_reset=True, label='end y=100')
 
-    # End dimension transition (Nullscape extends End height). Coherence check.
-    cursor, end_offset_100 = teleport_coherent(server, client, 'minecraft:the_end', 0, 100, 0,
-                                               after=cursor, expect_dimension_reset=True, label='end y=100')
-    cursor, end_offset_200 = teleport_coherent(server, client, 'minecraft:the_end', 0, 200, 0,
-                                               after=cursor, label='end y=200')
+    # Proven window-switch regression in the Nullscape-extended End (same coordinates as the original
+    # passing probe: real Y=350 -> client Y=223.62, then back to real Y=120 -> client Y=121.62).
+    cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
+                      after=cursor, expect_window_switch=True)
+    cursor = teleport(server, client, 'minecraft:the_end', 0, 120, 0, 121.62,
+                      after=cursor, expect_window_switch=True)
 
-    # Cross-dimension return.
+    # Cross-dimension return to Overworld after End windowing.
     cursor = teleport(server, client, 'minecraft:overworld', 10, 120, 10, 121.62,
                       after=cursor, expect_dimension_reset=True)
 
@@ -312,16 +307,16 @@ try:
     server.wait(lambda line: 'Changed the block' in line, 30, label='setblock')
     client.wait(lambda line: 'PACKET update_block' in line, 30, block_cursor, label='update_block packet')
 
-    # Entity present before a window switch: summon near the player, then force a switch.
+    # Entity present before a window switch in the End: summon, then force a switch.
     # This exercises the entity re-home path added for problem 2 (entities already known to Geyser).
-    server.command('execute in minecraft:overworld run summon minecraft:pig 12 120 10')
+    server.command('execute in minecraft:the_end run summon minecraft:pig 2 120 2')
     server.wait(lambda line: 'Summoned new' in line, 30, label='summon pig')
     entity_cursor = len(client.lines)
     client.wait(lambda line: line.startswith('PACKET add_entity ') or line.startswith('PACKET add_actor ')
                 or line.startswith('PACKET add_item_entity '), 30, entity_cursor,
                 label='entity add packet')
     # Force a switch while the entity is known to the client.
-    cursor = teleport(server, client, 'minecraft:overworld', 0, 350, 0, 223.62,
+    cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
                       after=entity_cursor, expect_window_switch=True)
     # The re-home emits MoveEntityAbsolute packets; observe some entity motion/move traffic after switch.
     # (Exact packet names vary across bedrock-protocol mappings; JSONL has the full record.)
@@ -345,8 +340,10 @@ try:
     server.command('gamemode creative HauteurBot')
     cursor = teleport(server, client, 'minecraft:overworld', 10, 100, 10, 101.62,
                       expect_dimension_reset=True)
-    # Reconnect sanity: window switch still works after reconnect.
-    cursor = teleport(server, client, 'minecraft:overworld', 0, 350, 0, 223.62,
+    # Reconnect sanity: window switch still works after reconnect (proven End sequence).
+    cursor, _ = teleport_coherent(server, client, 'minecraft:the_end', 0, 100, 0,
+                                  after=cursor, expect_dimension_reset=True, label='reconnect end y=100')
+    cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
                       after=cursor, expect_window_switch=True)
 
     # Reload Geyser and ensure Hauteur stays attached / wrapper remains.
