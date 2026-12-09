@@ -6,6 +6,11 @@ import org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerAction;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PositionElement;
+import org.geysermc.mcprotocollib.protocol.data.game.level.waypoint.TrackedWaypoint;
+import org.geysermc.mcprotocollib.protocol.data.game.level.waypoint.Vec3iWaypointData;
+import org.geysermc.mcprotocollib.protocol.data.game.level.waypoint.ChunkWaypointData;
+import org.geysermc.mcprotocollib.protocol.data.game.level.waypoint.WaypointOperation;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundTrackedWaypointPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundDamageEventPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundEntityPositionSyncPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.player.ClientboundPlayerPositionPacket;
@@ -35,6 +40,27 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PositionCoverageTest {
 
     private static final CommandYRewrite.Config NO_COMMANDS = new CommandYRewrite.Config(false, Set.of());
+
+    @Test
+    void absoluteWaypointPositionUsesCurrentFrameWithoutChangingOtherTypes() {
+        var position = new Vec3iWaypointData(Vector3i.from(4, 300, 8));
+        var waypoint = new TrackedWaypoint(null, "marker", null, TrackedWaypoint.Type.VEC3I, position);
+        for (var operation : new WaypointOperation[] {WaypointOperation.TRACK, WaypointOperation.UPDATE}) {
+            var packet = new ClientboundTrackedWaypointPacket(operation, waypoint);
+            assertSame(packet, InboundYTransforms.apply(packet, 0));
+            var shifted = (ClientboundTrackedWaypointPacket) InboundYTransforms.apply(packet, -64);
+            assertEquals(operation, shifted.getOperation());
+            assertEquals("marker", shifted.getWaypoint().id());
+            assertEquals(Vector3i.from(4, 364, 8), ((Vec3iWaypointData) shifted.getWaypoint().data()).vector());
+            assertEquals(Vector3i.from(4, 300, 8), position.vector());
+        }
+        var chunk = new ClientboundTrackedWaypointPacket(WaypointOperation.UPDATE,
+            new TrackedWaypoint(null, "marker", null, TrackedWaypoint.Type.CHUNK, new ChunkWaypointData(4, 8)));
+        assertSame(chunk, InboundYTransforms.apply(chunk, 64));
+        var removal = new ClientboundTrackedWaypointPacket(WaypointOperation.UNTRACK,
+            new TrackedWaypoint(null, "marker", null, TrackedWaypoint.Type.EMPTY, null));
+        assertSame(removal, InboundYTransforms.apply(removal, 64));
+    }
 
     @Test
     void positionSyncShiftsEndAndAllInterpolationSteps() {

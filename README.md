@@ -98,9 +98,9 @@ These are current, tested-or-documented facts, not promises:
 - **Custom dimensions and Nullscape are not verified on a live client.** Hauteur uses the current dimension’s
   Java and Bedrock bounds for the window, including negative heights, but datapack interactions and dimension
   transitions still need the staging checks below.
-- **Existing entities and absolute waypoints are not re-homed on a window switch.** Mobs, vehicles,
+- **Existing entities and waypoints are not re-homed on a window switch.** Mobs, vehicles,
   item frames and waypoint markers already known to Geyser can remain in the old coordinate frame or appear
-  misplaced until refreshed. This is a known correctness issue; do not treat tall-world switching as production
+  misplaced until refreshed. New absolute waypoint positions are translated. This is a known correctness issue; do not treat tall-world switching as production
   ready until it is resolved and tested with a real Bedrock client.
 - **Client adoption is inferred from time.** Hauteur does not receive an acknowledgement that the Bedrock client
   has adopted a new frame. The freeze lasts `freeze-ms`, and held packets are resolved by plausibility.

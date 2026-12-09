@@ -29,6 +29,7 @@ validation are still required. Follow [CONTRIBUTING.md](../CONTRIBUTING.md).
 | `ClientboundMoveMinecartPacket` | each step position | A | Step movement is R. |
 | `ClientboundPlayerLookAtPacket` | y (target) | A | |
 | `ClientboundOpenSignEditorPacket` | position | A | |
+| `ClientboundTrackedWaypointPacket` | VEC3I position | A | Incoming positions are shifted; existing markers are not replayed on a switch. Other waypoint types have no absolute Y. |
 | `ClientboundSetDefaultSpawnPositionPacket` | global position | A | |
 | `ClientboundLoginPacket`, `ClientboundRespawnPacket` | - | New world: cache cleared, offset reset | The death location is written unshifted. Geyser's `setLastDeathPosition` writes it to the Bedrock player metadata (`PLAYER_LAST_DEATH_POS`). A search of the Geyser tree at `b2dab3c73` finds no Java reader of the stored value. Hauteur calls `startNewWorld`, which resets the offset, before forwarding these packets, so the value is in the real frame. A later switch does not rewrite it; the effect on the compass is untested. Re-check on every Geyser bump. |
 | `ClientboundMoveEntityPos/Rot/PosRot`, `ClientboundSetEntityMotionPacket` | delta or velocity | R | Shifting relative quantities desyncs entities. |

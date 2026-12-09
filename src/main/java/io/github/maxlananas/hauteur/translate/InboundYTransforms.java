@@ -6,6 +6,8 @@ import org.geysermc.mcprotocollib.protocol.data.game.entity.MinecartStep;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PositionElement;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.GlobalPos;
 import org.geysermc.mcprotocollib.protocol.data.game.level.block.BlockChangeEntry;
+import org.geysermc.mcprotocollib.protocol.data.game.level.waypoint.TrackedWaypoint;
+import org.geysermc.mcprotocollib.protocol.data.game.level.waypoint.Vec3iWaypointData;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundAddEntityPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundDamageEventPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundEntityPositionSyncPacket;
@@ -25,6 +27,7 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.Clien
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundSectionBlocksUpdatePacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundSetDefaultSpawnPositionPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundSoundPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundTrackedWaypointPacket;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -52,6 +55,12 @@ public final class InboundYTransforms {
     public static Object apply(Object packet, int offset) {
         if (offset == 0) {
             return packet;
+        }
+        if (packet instanceof ClientboundTrackedWaypointPacket p
+            && p.getWaypoint().data() instanceof Vec3iWaypointData position) {
+            TrackedWaypoint waypoint = p.getWaypoint();
+            return p.withWaypoint(new TrackedWaypoint(waypoint.uuid(), waypoint.id(), waypoint.icon(),
+                waypoint.type(), new Vec3iWaypointData(shift(position.vector(), offset))));
         }
         if (packet instanceof ClientboundBlockUpdatePacket p) {
             return p.withEntry(shiftEntry(p.getEntry(), offset));
