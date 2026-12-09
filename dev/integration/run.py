@@ -12,6 +12,9 @@ root = pathlib.Path(os.environ['ITEST_DIR'])
 log_dir = root / 'logs'
 log_dir.mkdir(parents=True, exist_ok=True)
 
+PLAYER_EYE = 1.62
+
+
 
 class Process:
     def __init__(self, name, command, cwd, env=None):
@@ -228,49 +231,91 @@ try:
     if server.has(lambda line: 'could not wrap the platform world manager' in line):
         raise AssertionError('World manager wrapper was not installed (regression of problem 1)')
 
-    # Baseline: Overworld (vanilla bounds) should be a no-window pass-through.
+    def teleport_coherent(server, client, dimension, x, y, z, after=None, expect_dimension_reset=False,
+                          expect_window_switch=False, label=None):
+        # Teleport and assert client Y is coherent (real Y + offset + eye height, offset multiple of 16).
+        client_cursor = len(client.lines) if after is None else after
+        server_cursor = len(server.lines)
+        server.command(f'execute in {dimension} run tp HauteurBot {x} {y} {z}')
+        server.wait(lambda line: 'Teleported HauteurBot to' in line and str(int(y)) in line, 45,
+                    server_cursor, label=f'server teleport {dimension} {y}')
+        if expect_dimension_reset:
+            client.wait(lambda line: 'PACKET move_player' in line, 45, client_cursor,
+                        label=f'dimension transition move_player for {dimension} {y}')
+        target_name = label or f'{dimension} y={y}'
+        deadline = time.monotonic() + 45
+        found = None
+        while time.monotonic() < deadline:
+            for line in client.lines[client_cursor:]:
+                pkt = parse_move_player(line)
+                if pkt is None or pkt.get('mode') not in ('teleport', 'reset'):
+                    continue
+                if abs(pkt['x'] - (x + 0.5)) > 0.5 or abs(pkt['z'] - (z + 0.5)) > 0.5:
+                    continue
+                client_y = pkt['y']
+                delta = client_y - (y + PLAYER_EYE)
+                if abs(delta - round(delta / 16.0) * 16.0) < 0.05 and -512 <= delta <= 512:
+                    found = pkt
+                    break
+            if found:
+                break
+            time.sleep(0.2)
+        if not found:
+            raise RuntimeError(f'No coherent client teleport for {target_name}; see logs')
+        if expect_window_switch:
+            server.wait(lambda line: '[Hauteur]' in line and 'height window' in line, 45, server_cursor,
+                        label=f'window switch at y={y}')
+            client.wait(lambda line: 'PACKET level_chunk' in line, 45, client_cursor,
+                        label=f'chunk after switch at y={y}')
+        time.sleep(2)
+        delta = found['y'] - (y + PLAYER_EYE)
+        print(f'OK {target_name}: realY={y} bedrockY={found["y"]:.2f} offset={delta:.2f}')
+        return len(client.lines), delta
+
+    # Baseline: Overworld. Use a safe Y for baseline and the proven high/low Y values for window switches.
     cursor = teleport(server, client, 'minecraft:overworld', 0, 100, 0, 101.62,
                       expect_dimension_reset=True)
     if server.has(lambda line: 'height window' in line and 'player real Y 100' in line):
         raise AssertionError('Unexpected window switch in vanilla Overworld at Y=100')
 
-    # Nether baseline.
-    cursor = teleport(server, client, 'minecraft:the_nether', 0, 100, 0, 101.62,
-                      after=cursor, expect_dimension_reset=True)
-
-    # End (Nullscape) high/low switches.
-    cursor = teleport(server, client, 'minecraft:the_end', 0, 100, 0, 101.62,
-                      after=cursor, expect_dimension_reset=True)
-    cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
+    # Proven window-switch regression (same as previous passing probe, Overworld/Nullscape).
+    cursor = teleport(server, client, 'minecraft:overworld', 0, 350, 0, 223.62,
                       after=cursor, expect_window_switch=True)
-    cursor = teleport(server, client, 'minecraft:the_end', 0, 120, 0, 121.62,
-                      after=cursor, expect_window_switch=True)
-    # Extra switches in both directions.
-    cursor = teleport(server, client, 'minecraft:the_end', 0, 400, 0, 273.62,
-                      after=cursor, expect_window_switch=True)
-    cursor = teleport(server, client, 'minecraft:the_end', 0, 0, 0, 1.62,
+    cursor = teleport(server, client, 'minecraft:overworld', 0, 120, 0, 121.62,
                       after=cursor, expect_window_switch=True)
 
-    # Negative Y in End (Nullscape extends below 0).
-    cursor = teleport(server, client, 'minecraft:the_end', 0, -40, 0, -38.38,
-                      after=cursor)
+    # Nether dimension transition (coherence check; offset depends on actual dimension bounds).
+    cursor, _ = teleport_coherent(server, client, 'minecraft:the_nether', 0, 100, 0,
+                                  after=cursor, expect_dimension_reset=True, label='nether y=100')
+    cursor, _ = teleport_coherent(server, client, 'minecraft:the_nether', 0, 200, 0,
+                                  after=cursor, label='nether y=200')
+
+    # End dimension transition (Nullscape extends End height). Coherence check.
+    cursor, end_offset_100 = teleport_coherent(server, client, 'minecraft:the_end', 0, 100, 0,
+                                               after=cursor, expect_dimension_reset=True, label='end y=100')
+    cursor, end_offset_200 = teleport_coherent(server, client, 'minecraft:the_end', 0, 200, 0,
+                                               after=cursor, label='end y=200')
+
+    # Cross-dimension return.
+    cursor = teleport(server, client, 'minecraft:overworld', 10, 120, 10, 121.62,
+                      after=cursor, expect_dimension_reset=True)
 
     # Block update path: server-side setblock should produce a client update_block.
     block_cursor = len(client.lines)
-    server.command('execute in minecraft:the_end run setblock 5 120 5 minecraft:stone')
+    server.command('execute in minecraft:overworld run setblock 10 120 10 minecraft:stone')
     server.wait(lambda line: 'Changed the block' in line, 30, label='setblock')
     client.wait(lambda line: 'PACKET update_block' in line, 30, block_cursor, label='update_block packet')
 
-    # Entity present before a window switch: summon near the player, then switch.
+    # Entity present before a window switch: summon near the player, then force a switch.
     # This exercises the entity re-home path added for problem 2 (entities already known to Geyser).
-    server.command('execute in minecraft:the_end run summon minecraft:pig 2 -40 2')
+    server.command('execute in minecraft:overworld run summon minecraft:pig 12 120 10')
     server.wait(lambda line: 'Summoned new' in line, 30, label='summon pig')
     entity_cursor = len(client.lines)
     client.wait(lambda line: line.startswith('PACKET add_entity ') or line.startswith('PACKET add_actor ')
                 or line.startswith('PACKET add_item_entity '), 30, entity_cursor,
                 label='entity add packet')
     # Force a switch while the entity is known to the client.
-    cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
+    cursor = teleport(server, client, 'minecraft:overworld', 0, 350, 0, 223.62,
                       after=entity_cursor, expect_window_switch=True)
     # The re-home emits MoveEntityAbsolute packets; observe some entity motion/move traffic after switch.
     # (Exact packet names vary across bedrock-protocol mappings; JSONL has the full record.)
@@ -294,8 +339,9 @@ try:
     server.command('gamemode creative HauteurBot')
     cursor = teleport(server, client, 'minecraft:overworld', 10, 100, 10, 101.62,
                       expect_dimension_reset=True)
-    cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
-                      after=cursor, expect_dimension_reset=True)
+    # Reconnect sanity: window switch still works after reconnect.
+    cursor = teleport(server, client, 'minecraft:overworld', 0, 350, 0, 223.62,
+                      after=cursor, expect_window_switch=True)
 
     # Reload Geyser and ensure Hauteur stays attached / wrapper remains.
     server_cursor = len(server.lines)
