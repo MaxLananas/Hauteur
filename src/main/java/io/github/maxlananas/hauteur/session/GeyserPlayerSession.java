@@ -23,6 +23,13 @@ public final class GeyserPlayerSession implements PlayerSession {
     }
 
     @Override
+    public void afterWorldPacket(Runnable task) {
+        // NetworkSession dispatches game-thread packets to this executor, which is not necessarily
+        // the downstream channel event loop. Never run inline: login/respawn is already queued here.
+        session.getTickEventLoop().execute(task);
+    }
+
+    @Override
     public String bedrockUsername() {
         return session.bedrockUsername();
     }

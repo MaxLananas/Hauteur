@@ -12,6 +12,7 @@ import io.github.maxlananas.hauteur.window.WindowRules;
 import io.netty.channel.ChannelDuplexHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPromise;
+import io.netty.util.ReferenceCountUtil;
 import org.cloudburstmc.math.vector.Vector3d;
 import org.cloudburstmc.math.vector.Vector3f;
 import org.cloudburstmc.math.vector.Vector3i;
@@ -35,6 +36,8 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.Serv
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundPlayerActionPacket;
 
 import java.util.ArrayList;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -75,7 +78,6 @@ public final class HauteurHandler extends ChannelDuplexHandler {
     private final HauteurSession state;
     private final PipelineSettings core;
     private final Diagnostics logger;
-    private final ChannelHandlerContext managerContext;
     private final HeldQueue held;
     /** Serializes freeze transitions with outbound writes; see the class javadoc. */
     private final Object freezeLock = new Object();
@@ -87,6 +89,10 @@ public final class HauteurHandler extends ChannelDuplexHandler {
     private final AtomicBoolean loggedTransformError = new AtomicBoolean();
     // Event-loop confined:
     private ChannelHandlerContext ctx;
+    /** Packets arriving while Geyser processes a login/respawn on its separate tick executor. */
+    private final Deque<Object> pendingWorldPackets = new ArrayDeque<>();
+    private boolean worldBarrier;
+    private static final int MAX_PENDING_WORLD_PACKETS = 8192;
 
     public HauteurHandler(PlayerSession session, HauteurSession state, PipelineSettings core,
                         Diagnostics logger, ChannelHandlerContext managerContext) {
@@ -94,7 +100,7 @@ public final class HauteurHandler extends ChannelDuplexHandler {
         this.state = Objects.requireNonNull(state);
         this.core = Objects.requireNonNull(core);
         this.logger = Objects.requireNonNull(logger);
-        this.managerContext = Objects.requireNonNull(managerContext);
+        Objects.requireNonNull(managerContext); // fail early if the downstream manager is absent
         // Built here, not in the field initializer: the overflow lambda must capture a fully assigned state.
         this.held = new HeldQueue(HELD_QUEUE_LIMIT, () -> state.count(HauteurSession.Stat.HELD_OVERFLOW));
     }
@@ -113,15 +119,24 @@ public final class HauteurHandler extends ChannelDuplexHandler {
 
     @Override
     public void handlerRemoved(ChannelHandlerContext ctx) {
+        state.setAttached(false);
         try {
             returnToRealSpace(ctx);
         } catch (Throwable t) {
             logger.error("[Hauteur] could not return the client to real height while detaching", t);
         }
-        state.setAttached(false);
         state.setChannel(null);
         resetTransition();
         state.resetChunkCache();
+        releasePendingWorldPackets();
+    }
+
+    private void releasePendingWorldPackets() {
+        worldBarrier = false;
+        Object packet;
+        while ((packet = pendingWorldPackets.pollFirst()) != null) {
+            ReferenceCountUtil.release(packet);
+        }
     }
 
     /**
@@ -136,11 +151,11 @@ public final class HauteurHandler extends ChannelDuplexHandler {
         if (w == null || !w.needed()) {
             return;
         }
-        session.setChunkBounds(w.javaMinY(), w.javaMaxY() - w.javaMinY());
-        if (!ctx.channel().isActive()) {
-            return;
-        }
         synchronized (freezeLock) {
+            session.setChunkBounds(w.javaMinY(), w.javaMaxY() - w.javaMinY());
+            if (!ctx.channel().isActive()) {
+                return;
+            }
             double realY = state.lastSeenRealY();
             boolean wasShifted = state.offset() != 0;
             held.clearAndComplete(); // released before the snap: their promises complete, the frame is gone
@@ -159,6 +174,17 @@ public final class HauteurHandler extends ChannelDuplexHandler {
 
     @Override
     public void channelRead(ChannelHandlerContext ctx, Object msg) {
+        if (worldBarrier) {
+            if (pendingWorldPackets.size() >= MAX_PENDING_WORLD_PACKETS) {
+                ReferenceCountUtil.release(msg);
+                releasePendingWorldPackets();
+                logger.error("[Hauteur] too many packets while waiting for dimension setup; closing the session", null);
+                ctx.close();
+            } else {
+                pendingWorldPackets.addLast(msg);
+            }
+            return;
+        }
         if (!(msg instanceof MinecraftPacket packet)) {
             ctx.fireChannelRead(msg);
             return;
@@ -179,13 +205,13 @@ public final class HauteurHandler extends ChannelDuplexHandler {
         if (packet instanceof ClientboundLoginPacket login) {
             state.setPlayerJavaId(login.getEntityId());
             startNewWorld();
-            ctx.fireChannelRead(login);
+            forwardWorldPacket(ctx, login);
             return;
         }
         if (packet instanceof ClientboundRespawnPacket) {
             // A dimension change replaces the world wholesale; drop cached chunks and re-derive.
             startNewWorld();
-            ctx.fireChannelRead(packet);
+            forwardWorldPacket(ctx, packet);
             return;
         }
         if (packet instanceof ClientboundLevelChunkWithLightPacket chunk) {
@@ -226,6 +252,61 @@ public final class HauteurHandler extends ChannelDuplexHandler {
             return;
         }
         translateInbound(ctx, packet);
+    }
+
+    /**
+     * NetworkSession queues login/respawn on Geyser's tick executor. Subsequent channel reads can
+     * arrive before that task has updated dimension bounds. Queue them until the setup task and our
+     * cache reconfiguration have both completed, preserving their order and frame.
+     */
+    private void forwardWorldPacket(ChannelHandlerContext ctx, MinecraftPacket packet) {
+        worldBarrier = true;
+        ctx.fireChannelRead(packet);
+        long generation = state.worldGeneration();
+        try {
+            session.afterWorldPacket(() -> {
+            boolean ready = false;
+            try {
+                synchronized (freezeLock) {
+                    if (state.attached() && generation == state.worldGeneration()) {
+                        ready = state.refreshWindow();
+                        if (ready) {
+                            configureChunkBounds();
+                            state.setWindowDirty(false);
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                logger.error("[Hauteur] could not configure the new dimension", t);
+            }
+            final boolean dimensionReady = ready;
+            try {
+                ctx.executor().execute(() -> {
+                    if (!state.attached() || !ctx.channel().isActive()) {
+                        releasePendingWorldPackets();
+                        return;
+                    }
+                    if (!dimensionReady) {
+                        logger.error("[Hauteur] dimension bounds unavailable after login/respawn; closing to avoid corrupting the stream", null);
+                        releasePendingWorldPackets();
+                        ctx.close();
+                        return;
+                    }
+                    worldBarrier = false;
+                    while (!worldBarrier && !pendingWorldPackets.isEmpty()) {
+                        channelRead(ctx, pendingWorldPackets.removeFirst());
+                    }
+                });
+            } catch (Throwable t) {
+                logger.error("[Hauteur] could not finish dimension setup", t);
+                ctx.close();
+            }
+            });
+        } catch (Throwable t) {
+            logger.error("[Hauteur] could not schedule dimension setup", t);
+            releasePendingWorldPackets();
+            ctx.close();
+        }
     }
 
     private void handleChunk(ChannelHandlerContext ctx, ClientboundLevelChunkWithLightPacket chunk) {
@@ -738,7 +819,7 @@ public final class HauteurHandler extends ChannelDuplexHandler {
                         + raw.getX() + "," + raw.getY() + "," + raw.getZ(), t);
                     continue;
                 }
-                managerContext.fireChannelRead(new ClientboundBlockUpdatePacket(
+                ctx.fireChannelRead(new ClientboundBlockUpdatePacket(
                     new BlockChangeEntry(Vector3i.from(raw.getX(), clientY, raw.getZ()), blockId)));
             }
         }
@@ -767,12 +848,12 @@ public final class HauteurHandler extends ChannelDuplexHandler {
                 } else {
                     state.count(HauteurSession.Stat.CHUNK_REPLAYS);
                 }
-                managerContext.fireChannelRead(windowed.packet());
+                ctx.fireChannelRead(windowed.packet());
                 for (BlockChangeEntry change : entry.blockChanges()) {
                     Vector3i pos = change.getPosition();
                     int clientY = pos.getY() - target;
                     if (w.clientYVisible(clientY)) {
-                        managerContext.fireChannelRead(new ClientboundBlockUpdatePacket(
+                        ctx.fireChannelRead(new ClientboundBlockUpdatePacket(
                             new BlockChangeEntry(Vector3i.from(pos.getX(), clientY, pos.getZ()), change.getBlock())));
                     }
                 }
@@ -780,7 +861,7 @@ public final class HauteurHandler extends ChannelDuplexHandler {
                     Vector3i pos = update.getPosition();
                     int clientY = pos.getY() - target;
                     if (w.clientYVisible(clientY)) {
-                        managerContext.fireChannelRead(update.withPosition(Vector3i.from(pos.getX(), clientY, pos.getZ())));
+                        ctx.fireChannelRead(update.withPosition(Vector3i.from(pos.getX(), clientY, pos.getZ())));
                     }
                 }
             } catch (Throwable t) {
@@ -799,7 +880,7 @@ public final class HauteurHandler extends ChannelDuplexHandler {
         Vector3d targetPos = Vector3d.from(p.getX(), clientY, p.getZ());
         // ClientboundTeleportEntityPacket for the player id is what Geyser maps to a TELEPORT MovePlayer for the
         // Bedrock client. It is not a server teleport, so it carries no teleport id and nothing is acknowledged.
-        managerContext.fireChannelRead(new ClientboundTeleportEntityPacket(
+        ctx.fireChannelRead(new ClientboundTeleportEntityPacket(
             state.playerJavaId(), targetPos, Vector3d.ZERO, session.playerYaw(), session.playerPitch(), List.of(), true));
         if (state.watch()) {
             watch("IN", "SnapTeleport", "clientY=" + (int) clientY);

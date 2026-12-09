@@ -11,6 +11,9 @@ public interface PlayerSession {
     /** Reconfigure Geyser's per-session chunk section coordinates before forwarding chunk packets. */
     default void setChunkBounds(int minY, int height) { }
 
+    /** Queue work after previously forwarded Java packets on Geyser's session executor. */
+    default void afterWorldPacket(Runnable task) { task.run(); }
+
     String bedrockUsername();
 
     boolean isSpawned();

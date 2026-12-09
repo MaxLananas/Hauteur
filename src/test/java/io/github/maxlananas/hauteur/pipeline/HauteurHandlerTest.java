@@ -13,6 +13,7 @@ import org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerAction;
 import org.geysermc.mcprotocollib.protocol.data.game.level.LightUpdateData;
 import org.geysermc.mcprotocollib.protocol.data.game.level.block.BlockEntityInfo;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundRespawnPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundTeleportEntityPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.player.ClientboundPlayerPositionPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.level.ServerboundAcceptTeleportationPacket;
@@ -66,6 +67,17 @@ class HauteurHandlerTest {
         final List<String> messages = new ArrayList<>();
         int chunkMinY;
         int chunkHeight;
+        boolean deferWorldSetup;
+        final List<Runnable> worldTasks = new ArrayList<>();
+
+        @Override
+        public void afterWorldPacket(Runnable task) {
+            if (deferWorldSetup) {
+                worldTasks.add(task);
+            } else {
+                task.run();
+            }
+        }
 
         @Override
         public void setChunkBounds(int minY, int height) {
@@ -153,22 +165,33 @@ class HauteurHandlerTest {
         }
     }
 
+    private static final class RecordingManager extends ChannelDuplexHandler {
+        final List<Object> received = new ArrayList<>();
+
+        @Override
+        public void channelRead(ChannelHandlerContext ctx, Object msg) {
+            received.add(msg);
+            ctx.fireChannelRead(msg);
+        }
+    }
+
     /** One wired pipeline plus the handles the scenarios inspect. */
     private static final class Rig {
         final EmbeddedChannel channel = new EmbeddedChannel();
+        final RecordingManager manager = new RecordingManager();
         final HauteurSession state;
         final FakeSession session = new FakeSession();
         final FakeSettings settings = new FakeSettings();
         final RecordingDiagnostics diagnostics = new RecordingDiagnostics();
         final HauteurHandler handler;
-        private final HauteurSession.WindowConfig window;
+        private HauteurSession.WindowConfig window;
 
         Rig(HauteurSession.WindowConfig window) {
             this.window = window;
             this.state = new HauteurSession(() -> this.window, 64, 1 << 20);
             this.state.setPlayerJavaId(PLAYER_ID);
             channel.freezeTime(); // scheduled tasks run only when endFreeze() advances the clock
-            channel.pipeline().addLast(MANAGER, new ChannelDuplexHandler());
+            channel.pipeline().addLast(MANAGER, manager);
             ChannelHandlerContext managerContext = channel.pipeline().context(MANAGER);
             this.handler = new HauteurHandler(session, state, settings, diagnostics, managerContext);
             channel.pipeline().addFirst(HauteurHandler.HANDLER_NAME, handler);
@@ -215,6 +238,42 @@ class HauteurHandlerTest {
     private static ClientboundLevelChunkWithLightPacket chunk(int x, int z) {
         return new ClientboundLevelChunkWithLightPacket(x, z, new byte[64], Map.of(), new BlockEntityInfo[0],
             new LightUpdateData(new BitSet(), new BitSet(), new BitSet(), new BitSet(), List.of(), List.of()));
+    }
+
+    @Test
+    void respawnWaitsForGeyserDimensionSetupBeforeForwardingChunks() {
+        Rig rig = new Rig(windowNeeded());
+        rig.session.deferWorldSetup = true;
+        rig.manager.received.clear();
+        var respawn = new ClientboundRespawnPacket(null, false, false);
+        rig.channel.writeInbound(respawn);
+        rig.channel.writeInbound(chunk(2, 3));
+        assertEquals(1, rig.manager.received.size());
+        assertSame(respawn, rig.manager.received.get(0));
+        assertNull(rig.state.window(), "old dimension must not be reused");
+
+        // The fake Geyser executor finishes translating the respawn and exposes the new End-like bounds.
+        rig.window = HauteurSession.WindowConfig.of(-64, 320, 0, 128, 0);
+        assertEquals(1, rig.session.worldTasks.size());
+        rig.session.worldTasks.remove(0).run();
+        rig.channel.runPendingTasks();
+        assertEquals(128, rig.session.chunkHeight);
+        assertEquals(2, rig.manager.received.size());
+        var forwarded = (ClientboundLevelChunkWithLightPacket) rig.manager.received.get(1);
+        assertEquals(8 * 8, forwarded.getChunkData().length, "chunk uses the new 128-high client bounds");
+        assertEquals(128, rig.state.window().clientHeight());
+    }
+
+    @Test
+    void detachedHandlerDoesNotReapplyAStaleDimensionSetup() {
+        Rig rig = new Rig(windowNeeded());
+        rig.session.deferWorldSetup = true;
+        rig.channel.writeInbound(new ClientboundRespawnPacket(null, false, false));
+        rig.channel.pipeline().remove(rig.handler);
+        rig.session.worldTasks.remove(0).run();
+        rig.channel.runPendingTasks();
+        assertFalse(rig.state.attached());
+        assertEquals(256, rig.session.chunkHeight, "stale callback must not change cache bounds");
     }
 
     @Test
@@ -280,6 +339,18 @@ class HauteurHandlerTest {
         assertEquals(PLAYER_ID, snap.getId());
         assertEquals(HIGH_REAL_Y - TARGET_OFFSET, snap.getPosition().getY(), 1e-9,
             "snap is placed at clientY = realY - offset");
+    }
+
+    @Test
+    void switchReplayAndSnapPassThroughTheManager() {
+        Rig rig = new Rig(windowNeeded());
+        rig.channel.writeInbound(chunk(0, 0));
+        rig.drainInbound();
+        rig.manager.received.clear();
+        rig.sendMove(rig.move(HIGH_REAL_Y));
+        assertEquals(2, rig.manager.received.size());
+        assertTrue(rig.manager.received.get(0) instanceof ClientboundLevelChunkWithLightPacket);
+        assertTrue(rig.manager.received.get(1) instanceof ClientboundTeleportEntityPacket);
     }
 
     @Test
