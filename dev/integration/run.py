@@ -151,6 +151,29 @@ def assert_no_server_error(server):
             raise AssertionError(f'Hauteur error in server log: {line.strip()}')
 
 
+def _emit_error(msg):
+    # Visible in GitHub Actions annotations API (blob logs may be blocked).
+    one = str(msg).replace('%','%25').replace('\r','%0D').replace('\n','%0A')[:900]
+    print(f'::error title=Integration probe::{one}', flush=True)
+
+def _dump_server_diagnostics(server):
+    if not server:
+        return
+    interesting = []
+    for line in server.lines:
+        l = line.rstrip()
+        ll = l.lower()
+        stripped = l.lstrip()
+        if ('hauteur' in ll or 'error' in ll or 'exception' in ll or 'traceback' in ll
+                or 'caused by' in ll
+                or stripped.startswith('at ')
+                or stripped.startswith('... ')):
+            interesting.append(l)
+    tail_lines = interesting[-60:]
+    for i in range(0, len(tail_lines), 6):
+        chunk = ' || '.join(tail_lines[i:i+6])
+        _emit_error('SERVER: ' + chunk)
+
 server = client = None
 try:
     # First boot creates Geyser config.
@@ -288,6 +311,14 @@ try:
     assert_no_server_error(server)
     print('PROBE COMPLETE: wrapper installed, Nullscape enabled, overworld/nether/end teleports ok, '
           'window switches both directions ok, block update observed, reconnect ok, reload ok')
+except Exception as e:
+    import traceback
+    _emit_error(f'FAILED: {type(e).__name__}: {e}')
+    tb = traceback.format_exc()
+    for i in range(0, len(tb), 800):
+        _emit_error('TRACE: ' + tb[i:i+800])
+    _dump_server_diagnostics(server)
+    raise
 finally:
     if client:
         client.stop()
