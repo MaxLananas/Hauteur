@@ -21,6 +21,8 @@ cp dev/integration/bedrock-client.cjs "$ITEST_DIR/"
 printf 'eula=true\n' > "$ITEST_DIR/eula.txt"
 cat > "$ITEST_DIR/server.properties" <<'PROPERTIES'
 online-mode=false
+white-list=false
+enforce-whitelist=false
 enforce-secure-profile=false
 server-ip=127.0.0.1
 server-port=25565

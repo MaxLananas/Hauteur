@@ -100,7 +100,7 @@ jobs:
           java-version: 25
       - name: Set up Node 24 for Bedrock protocol
         if: ${{ inputs.integration == true }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
       - name: Run isolated Bedrock protocol integration probe
@@ -117,6 +117,11 @@ jobs:
             tail -25 "$RUNNER_TEMP/integration-output.log" | while IFS= read -r line; do
               printf '::error::%s\n' "$(printf '%s' "$line" | tr -d '\r' | sed 's/%/%25/g')"
             done
+            if [ -f "$ITEST_DIR/logs/server.log" ]; then
+              grep -Ei 'Hauteur|Geyser|HauteurBot|disconnect|whitelist|error|exception|denied' "$ITEST_DIR/logs/server.log" | tail -15 | while IFS= read -r line; do
+                printf '::warning::SERVER %s\n' "$(printf '%s' "$line" | tr -d '\r' | cut -c1-500 | sed 's/%/%25/g')"
+              done
+            fi
             for log in "$ITEST_DIR"/logs/*.log; do
               [ -f "$log" ] || continue
               tail -30 "$log" | while IFS= read -r line; do
