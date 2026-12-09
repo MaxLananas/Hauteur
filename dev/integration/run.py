@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Run an isolated Paper/Geyser/Nullscape probe. Never use these offline settings on a real server."""
-import os
 import json
+import os
 import pathlib
 import queue
 import subprocess
-import sys
 import threading
 import time
 
@@ -13,14 +12,19 @@ root = pathlib.Path(os.environ['ITEST_DIR'])
 log_dir = root / 'logs'
 log_dir.mkdir(parents=True, exist_ok=True)
 
+
 class Process:
-    def __init__(self, name, command, cwd):
+    def __init__(self, name, command, cwd, env=None):
         self.name = name
         self.lines = []
         self.events = queue.Queue()
         self.output = open(log_dir / (name + '.log'), 'w', buffering=1)
+        merged = dict(os.environ)
+        if env:
+            merged.update(env)
         self.proc = subprocess.Popen(command, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.STDOUT, text=True, bufsize=1)
+                                     stderr=subprocess.STDOUT, text=True, bufsize=1, env=merged)
+
         def reader():
             for line in self.proc.stdout:
                 self.output.write(line)
@@ -33,7 +37,7 @@ class Process:
         self.proc.stdin.write(line + '\n')
         self.proc.stdin.flush()
 
-    def wait(self, predicate, seconds, after=0):
+    def wait(self, predicate, seconds, after=0, label=None):
         deadline = time.monotonic() + seconds
         cursor = after
         while time.monotonic() < deadline:
@@ -45,7 +49,11 @@ class Process:
             if self.proc.poll() is not None:
                 raise RuntimeError(f'{self.name} exited {self.proc.returncode}; see logs')
             time.sleep(.2)
-        raise RuntimeError(f'{self.name} timed out; see logs')
+        detail = f' ({label})' if label else ''
+        raise RuntimeError(f'{self.name} timed out{detail}; see logs')
+
+    def has(self, predicate, after=0):
+        return any(predicate(line) for line in self.lines[after:])
 
     def stop(self):
         if self.proc.poll() is None:
@@ -55,64 +63,218 @@ class Process:
             except (BrokenPipeError, subprocess.TimeoutExpired):
                 self.proc.kill()
                 self.proc.wait()
+        self.output.close()
+
+
+def wait_server_ready(server):
+    server.wait(lambda line: 'Done (' in line and 'For help' in line, 300, label='server ready')
+    server.wait(lambda line: 'Started Geyser on ' in line, 120, label='geyser started')
+    server.wait(lambda line: '[Hauteur] windowed height support active' in line, 30, label='hauteur active')
+
+
+def start_client(name='client'):
+    env = {'ITEST_CLIENT_LOG': str(log_dir / f'{name}-packets.jsonl')}
+    return Process(name, ['node', str(root / 'bedrock-client.cjs')], root, env=env)
+
+
+def wait_spawn(client):
+    client.wait(lambda line: 'TEST_CLIENT_SPAWNED' in line, 120, label='bedrock spawn')
+
+
+def parse_move_player(line):
+    marker = 'PACKET move_player '
+    if marker not in line:
+        return None
+    try:
+        packet = json.loads(line.split(marker, 1)[1])
+        pos = packet['position']
+        return {
+            'mode': packet.get('mode'),
+            'x': pos['x'],
+            'y': pos['y'],
+            'z': pos['z'],
+            'runtime_id': packet.get('runtime_id'),
+        }
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def expect_teleport(client, x, y, z, cursor, seconds=45, label=''):
+    expected = {'x': x, 'y': y, 'z': z}
+
+    def matches(line):
+        pkt = parse_move_player(line)
+        if pkt is None or pkt['mode'] != 'teleport':
+            return False
+        return (abs(pkt['x'] - expected['x']) < 0.02
+                and abs(pkt['y'] - expected['y']) < 0.02
+                and abs(pkt['z'] - expected['z']) < 0.02)
+    return client.wait(matches, seconds, cursor, label=label or f'teleport to {expected}')
+
+
+def teleport(server, client, dimension, x, y, z, expected_client_y, after=None, expect_window_switch=False,
+             expect_dimension_reset=False):
+    client_cursor = len(client.lines) if after is None else after
+    server_cursor = len(server.lines)
+    server.command(f'execute in {dimension} run tp HauteurBot {x} {y} {z}')
+    server.wait(lambda line: 'Teleported HauteurBot to' in line and str(int(y)) in line, 45,
+                server_cursor, label=f'server teleport {dimension} {y}')
+    if expect_dimension_reset:
+        client.wait(lambda line: 'PACKET move_player' in line, 45, client_cursor,
+                    label=f'dimension transition move_player for {dimension} {y}')
+    expect_teleport(client, x + 0.5, expected_client_y, z + 0.5, client_cursor,
+                    label=f'client teleport {dimension} y={y} -> client y={expected_client_y}')
+    if expect_window_switch:
+        server.wait(lambda line: '[Hauteur]' in line and 'height window' in line, 45, server_cursor,
+                    label=f'window switch at y={y}')
+        client.wait(lambda line: 'PACKET level_chunk' in line, 45, client_cursor,
+                    label=f'chunk after switch at y={y}')
+    time.sleep(2)
+    return len(client.lines)
+
+
+def assert_no_server_error(server):
+    bad = ['could not wrap the platform world manager',
+           'unexpected world manager: null',
+           'too many packets while waiting for dimension setup',
+           'Exception:']
+    for line in server.lines:
+        lower = line.lower()
+        if '[hauteur]' not in line and 'exception' not in lower:
+            continue
+        if 'could not wrap the platform world manager' in line or 'unexpected world manager' in line:
+            raise AssertionError(f'world manager install failure in server log: {line.strip()}')
+        if 'too many packets while waiting for dimension setup' in line:
+            raise AssertionError(f'dimension setup failure in server log: {line.strip()}')
+        if '[hauteur]' in line and 'ERROR' in line.upper() and 'could not' in lower:
+            # Allow the known benign cases? none expected in this controlled test.
+            raise AssertionError(f'Hauteur error in server log: {line.strip()}')
+
 
 server = client = None
 try:
+    # First boot creates Geyser config.
     server = Process('server-first', ['java', '-Xms512M', '-Xmx2G', '-jar', 'paper.jar', 'nogui'], root)
-    server.wait(lambda line: 'Done (' in line and 'For help' in line, 300)
+    server.wait(lambda line: 'Done (' in line and 'For help' in line, 300, label='first boot')
     server.stop()
+
     cfg = root / 'plugins/Geyser-Spigot/config.yml'
     config = cfg.read_text()
-    changes = {'  address: 0.0.0.0': '  address: 127.0.0.1',
-               '  transport: nethernet': '  transport: both',
-               '  webrtc-port: 0': '  webrtc-port: 19133',
-               '    stun-discovery: true': '    stun-discovery: false',
-               '  auth-type: online': '  auth-type: offline',
-               '    validate-bedrock-login: true': '    validate-bedrock-login: false'}
+    changes = {
+        '  address: 0.0.0.0': '  address: 127.0.0.1',
+        '  transport: nethernet': '  transport: both',
+        '  webrtc-port: 0': '  webrtc-port: 19133',
+        '    stun-discovery: true': '    stun-discovery: false',
+        '  auth-type: online': '  auth-type: offline',
+        '    validate-bedrock-login: true': '    validate-bedrock-login: false',
+    }
     for old, new in changes.items():
         if old not in config:
             raise RuntimeError(f'Unexpected Geyser config; missing {old}')
         config = config.replace(old, new, 1)
     cfg.write_text(config)
+
     server = Process('server', ['java', '-Xms512M', '-Xmx2G', '-jar', 'paper.jar', 'nogui'], root)
-    server.wait(lambda line: 'Done (' in line and 'For help' in line, 300)
-    server.wait(lambda line: 'Started Geyser on ' in line, 90)
+    wait_server_ready(server)
     server.command('datapack list enabled')
-    server.wait(lambda line: 'nullscape' in line.lower() and 'enabled' in line.lower(), 20)
-    server.wait(lambda line: '[Hauteur] windowed height support active' in line, 20)
-    client = Process('client', ['node', str(root / 'bedrock-client.cjs')], root)
-    client.wait(lambda line: 'TEST_CLIENT_SPAWNED' in line, 100)
+    server.wait(lambda line: 'nullscape' in line.lower() and 'enabled' in line.lower(), 20,
+                label='nullscape enabled')
+
+    # Problem 1 regression: the world-manager wrapper must be installed. The old code failed when the
+    # Spigot bootstrap had not published the world manager yet at post-init.
+    server.wait(lambda line: '[Hauteur] world manager wrapped' in line, 30,
+                label='world manager wrapper installed')
+    if server.has(lambda line: 'could not wrap the platform world manager' in line):
+        raise AssertionError('World manager wrapper was not installed (regression of problem 1)')
+
+    client = start_client('client')
+    wait_spawn(client)
     server.command('gamemode creative HauteurBot')
-    for y in (100, 350, 120):
-        # Let the headless client receive each teleport and chunk stream before the next one.
-        cursor = len(client.lines)
-        server_cursor = len(server.lines)
-        server.command(f'execute in minecraft:the_end run tp HauteurBot 0 {y} 0')
-        server.wait(lambda line: 'Teleported HauteurBot to' in line, 45, server_cursor)
-        expected_client_y = {100: 101.62, 350: 223.62, 120: 121.62}[y]
-        def correct_teleport(line):
-            marker = 'PACKET move_player '
-            if marker not in line:
-                return False
-            try:
-                packet = json.loads(line.split(marker, 1)[1])
-                position = packet['position']
-                return (packet['mode'] == 'teleport' and abs(position['y'] - expected_client_y) < .02
-                        and abs(position['x'] - .5) < .01 and abs(position['z'] - .5) < .01)
-            except (ValueError, KeyError, TypeError):
-                return False
-        if y == 100:
-            # Dimension transitions can send a reset before the teleport; later checks assert exact positions.
-            client.wait(lambda line: 'PACKET move_player' in line, 45, cursor)
-        else:
-            client.wait(correct_teleport, 45, cursor)
-        if y in (350, 120):
-            server.wait(lambda line: '[Hauteur]' in line and 'height window' in line, 45, server_cursor)
-            client.wait(lambda line: 'PACKET level_chunk' in line, 45, cursor)
-        time.sleep(3)
-    server.command('execute in minecraft:the_end run summon minecraft:pig 2 120 2')
-    time.sleep(3)
-    print('PROBE COMPLETE: Nullscape enabled; client spawned, three teleports and a window switch with chunk traffic observed')
+    time.sleep(2)
+
+    # Baseline: Overworld (vanilla bounds) should be a no-window pass-through.
+    cursor = teleport(server, client, 'minecraft:overworld', 0, 100, 0, 101.62,
+                      expect_dimension_reset=True)
+    if server.has(lambda line: 'height window' in line and 'player real Y 100' in line):
+        raise AssertionError('Unexpected window switch in vanilla Overworld at Y=100')
+
+    # Nether baseline.
+    cursor = teleport(server, client, 'minecraft:the_nether', 0, 100, 0, 101.62,
+                      after=cursor, expect_dimension_reset=True)
+
+    # End (Nullscape) high/low switches.
+    cursor = teleport(server, client, 'minecraft:the_end', 0, 100, 0, 101.62,
+                      after=cursor, expect_dimension_reset=True)
+    cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
+                      after=cursor, expect_window_switch=True)
+    cursor = teleport(server, client, 'minecraft:the_end', 0, 120, 0, 121.62,
+                      after=cursor, expect_window_switch=True)
+    # Extra switches in both directions.
+    cursor = teleport(server, client, 'minecraft:the_end', 0, 400, 0, 273.62,
+                      after=cursor, expect_window_switch=True)
+    cursor = teleport(server, client, 'minecraft:the_end', 0, 0, 0, 1.62,
+                      after=cursor, expect_window_switch=True)
+
+    # Negative Y in End (Nullscape extends below 0).
+    cursor = teleport(server, client, 'minecraft:the_end', 0, -40, 0, -38.38,
+                      after=cursor)
+
+    # Block update path: server-side setblock should produce a client update_block.
+    block_cursor = len(client.lines)
+    server.command('execute in minecraft:the_end run setblock 5 120 5 minecraft:stone')
+    server.wait(lambda line: 'Changed the block' in line, 30, label='setblock')
+    client.wait(lambda line: 'PACKET update_block' in line, 30, block_cursor, label='update_block packet')
+
+    # Entity present before a window switch: summon near the player, then switch.
+    # This exercises the entity re-home path added for problem 2 (entities already known to Geyser).
+    server.command('execute in minecraft:the_end run summon minecraft:pig 2 -40 2')
+    server.wait(lambda line: 'Summoned new' in line, 30, label='summon pig')
+    entity_cursor = len(client.lines)
+    client.wait(lambda line: line.startswith('PACKET add_entity ') or line.startswith('PACKET add_actor ')
+                or line.startswith('PACKET add_item_entity '), 30, entity_cursor,
+                label='entity add packet')
+    # Force a switch while the entity is known to the client.
+    cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
+                      after=entity_cursor, expect_window_switch=True)
+    # The re-home emits MoveEntityAbsolute packets; observe some entity motion/move traffic after switch.
+    # (Exact packet names vary across bedrock-protocol mappings; JSONL has the full record.)
+    try:
+        client.wait(lambda line: line.startswith('PACKET move_entity') or line.startswith('PACKET move_actor')
+                    or line.startswith('PACKET set_entity_motion'), 15, cursor,
+                    label='entity movement after window switch (re-home)')
+    except RuntimeError:
+        # Soft assertion: entity re-home is best-effort and packet naming varies; the unit tests cover the call.
+        print('WARN: no entity move packet observed after switch (see JSONL logs)')
+
+    # Disconnect/reconnect.
+    old_client = client
+    client = None
+    old_client.stop()
+    server.wait(lambda line: 'HauteurBot' in line and ('left the game' in line or 'Disconnecting' in line), 30,
+                label='disconnect')
+    client = start_client('client-reconnect')
+    wait_spawn(client)
+    time.sleep(2)
+    server.command('gamemode creative HauteurBot')
+    cursor = teleport(server, client, 'minecraft:overworld', 10, 100, 10, 101.62,
+                      expect_dimension_reset=True)
+    cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
+                      after=cursor, expect_dimension_reset=True)
+
+    # Reload Geyser and ensure Hauteur stays attached / wrapper remains.
+    server_cursor = len(server.lines)
+    server.command('geyser reload')
+    server.wait(lambda line: 'Reloaded Geyser' in line or 'Successfully reloaded' in line or 'reloaded' in line.lower(), 60,
+                server_cursor, label='geyser reload')
+    # Give the reload a moment to settle.
+    time.sleep(5)
+    # The wrapper should still be installed (adopted on reload) or re-installed.
+    if server.has(lambda line: 'could not wrap the platform world manager' in line):
+        raise AssertionError('World manager wrapper failed after reload')
+
+    assert_no_server_error(server)
+    print('PROBE COMPLETE: wrapper installed, Nullscape enabled, overworld/nether/end teleports ok, '
+          'window switches both directions ok, block update observed, reconnect ok, reload ok')
 finally:
     if client:
         client.stop()

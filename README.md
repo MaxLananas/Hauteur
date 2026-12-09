@@ -98,10 +98,13 @@ These are current, tested-or-documented facts, not promises:
 - **Custom dimensions and Nullscape are not verified on a live client.** Hauteur uses the current dimension’s
   Java and Bedrock bounds for the window, including negative heights, but datapack interactions and dimension
   transitions still need the staging checks below.
-- **Existing entities and waypoints are not re-homed on a window switch.** Mobs, vehicles,
-  item frames and waypoint markers already known to Geyser can remain in the old coordinate frame or appear
-  misplaced until refreshed. New absolute waypoint positions are translated. This is a known correctness issue; do not treat tall-world switching as production
-  ready until it is resolved and tested with a real Bedrock client.
+- **Existing entities and waypoints are only partially re-homed on a window switch.** On a switch, Hauteur now
+  repositions ordinary entities already known to Geyser (mobs, other players, vehicles, dropped items, projectiles,
+  and similar entities) and makes a best-effort attempt to reposition coordinate waypoints. **Item frames and
+  paintings are not re-homed** because they depend on Geyser-internal block-position caches / painting spawn
+  packets; moving them naively would risk desync. Vehicles being client-simulated, entity interpolation and real
+  Bedrock rendering still need live validation. New absolute entity/waypoint positions are translated as they
+  arrive. This reduces the problem but is **not** proof that every entity type is correct after a switch.
 - **Client adoption is inferred from time.** Hauteur does not receive an acknowledgement that the Bedrock client
   has adopted a new frame. The freeze lasts `freeze-ms`, and held packets are resolved by plausibility.
 - **Ambiguous packets are dropped.** When a switch is small (for example a clamp at the world edge) and both
@@ -119,10 +122,12 @@ These are current, tested-or-documented facts, not promises:
   the Bedrock player metadata at login and respawn. Hauteur resets the offset in `startNewWorld` before it forwards
   those packets, so the value is in the real frame. A later window switch does not change it. Whether the compass or
   the death screen then disagrees with the shifted player position has not been tested live.
-- **World reads for collision and containers depend on the wrapper.** On the Paper/Geyser integration test,
-  the wrapper did not install because Geyser's world manager was not initialized when the extension started.
-  `/hauteur doctor` reports its status. Direct world reads may disagree with the window; collision and container
-  behaviour at shifted heights is therefore not reliable on this setup.
+- **World reads for collision and containers depend on the wrapper.** Hauteur wraps Geyser's `WorldManager`
+  by reflection. On Geyser-Spigot the manager is published after post-init, so Hauteur now defers installation and
+  retries on session init/join plus a short conditional check. `/hauteur doctor` reports its status. If the wrapper
+  is not installed, direct world reads may disagree with the window; collision and container behaviour at shifted
+  heights is not reliable. The integration test asserts wrapper installation on Paper/Geyser, but this is still not
+  a real-Bedrock gameplay proof (collisions, swimming, ladders, containers at altitude).
 - **Not translated:** packets without an absolute Y (the server's own `ChunksBiomes` payload is ignored by
   Geyser and not windowed), test-block debugging packets, and signed chat commands (rewriting would break
   their signature). See [PACKET-MATRIX.md](docs/PACKET-MATRIX.md).

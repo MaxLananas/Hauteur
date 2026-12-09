@@ -157,7 +157,8 @@ public final class HauteurHandler extends ChannelDuplexHandler {
                 return;
             }
             double realY = state.lastSeenRealY();
-            boolean wasShifted = state.offset() != 0;
+            int previousOffset = state.offset();
+            boolean wasShifted = previousOffset != 0;
             held.clearAndComplete(); // released before the snap: their promises complete, the frame is gone
             state.clearGhostReverts();
             state.setFrozen(false);
@@ -165,8 +166,11 @@ public final class HauteurHandler extends ChannelDuplexHandler {
             state.setFrozenFrameOffset(0);
             if (session.hasPlayerEntity()) {
                 replayWorld(w, 0, true);
-                if (session.isSpawned() && wasShifted) {
-                    injectPlayerSnap(realY, 0);
+                if (wasShifted) {
+                    session.rehomeEntities(previousOffset, 0);
+                    if (session.isSpawned()) {
+                        injectPlayerSnap(realY, 0);
+                    }
                 }
             }
         }
@@ -661,6 +665,12 @@ public final class HauteurHandler extends ChannelDuplexHandler {
             replayWorld(w, target);
             if (injectSnap && session.isSpawned()) {
                 injectPlayerSnap(realY, target);
+            }
+            try {
+                session.rehomeEntities(previous, target);
+            } catch (Throwable t) {
+                // Entity re-homing is best-effort: a single bad entity must not abort the switch.
+                logger.error("[Hauteur] could not re-home tracked entities after window switch", t);
             }
             if (config.logSwitches) {
                 logger.info("[Hauteur] " + LogSanitizer.playerName(session.bedrockUsername()) + ": height window "

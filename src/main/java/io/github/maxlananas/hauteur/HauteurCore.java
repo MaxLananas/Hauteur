@@ -50,6 +50,10 @@ public final class HauteurCore implements PipelineSettings {
     private volatile WorldManager originalWorldManager;
     /** Periodic sweep of closed sessions; cancelled by {@link #stop()} so no task outlives the extension. */
     private volatile ScheduledFuture<?> sweeper;
+    /** Conditional retry for the world-manager wrapper when the bootstrap publishes it after post-init (Spigot). */
+    private volatile ScheduledFuture<?> worldManagerRetry;
+    /** Guards the one-time "not ready yet" log so a retry loop does not spam it. */
+    private volatile boolean worldManagerInstallDeferred;
 
     public HauteurCore(HauteurExtension extension) {
         this.extension = extension;
@@ -122,6 +126,8 @@ public final class HauteurCore implements PipelineSettings {
             installShiftedWorldManager();
             attachAll();
         } else {
+            cancelWorldManagerInstallRetry();
+            worldManagerInstallDeferred = false;
             detachAll();
             unwrapWorldManager();
         }
@@ -134,6 +140,8 @@ public final class HauteurCore implements PipelineSettings {
         if (task != null) {
             task.cancel(false);
         }
+        cancelWorldManagerInstallRetry();
+        worldManagerInstallDeferred = false;
         detachAll();
         states.clear();
         unwrapWorldManager();
@@ -251,6 +259,11 @@ public final class HauteurCore implements PipelineSettings {
         if (session == null || session.isClosed()) {
             return;
         }
+        // Session init happens after server startup, so this is the deterministic fallback when the platform
+        // published the world manager after post-init (the Spigot case).
+        if (running && !worldManagerShifted) {
+            installShiftedWorldManager();
+        }
         // State is created even while disabled, so that enabling the extension later can attach it.
         HauteurConfig cfg = config;
         states.computeIfAbsent(session, s -> new HauteurSession(
@@ -262,6 +275,9 @@ public final class HauteurCore implements PipelineSettings {
         HauteurSession state = session == null ? null : states.get(session);
         if (state == null) {
             return;
+        }
+        if (running && !worldManagerShifted) {
+            installShiftedWorldManager();
         }
         state.refreshWindow();
         tryAttach(session, state, 0);
@@ -363,45 +379,153 @@ public final class HauteurCore implements PipelineSettings {
         }
     }
 
+    /** Result of a single world-manager slot inspection. */
+    enum WorldManagerSlotState { READY, ALREADY_WRAPPED, NOT_READY }
+
+    static final class WorldManagerSlot {
+        final Field field;
+        final WorldManager current; // null when NOT_READY
+        final WorldManagerSlotState state;
+
+        WorldManagerSlot(Field field, WorldManager current, WorldManagerSlotState state) {
+            this.field = field;
+            this.current = current;
+            this.state = state;
+        }
+    }
+
+    /**
+     * Finds the bootstrap's world-manager field and classifies its current value. A null value means the
+     * platform has not published the manager yet (e.g. Geyser-Spigot sets it after GeyserImpl.start()).
+     */
+    static WorldManagerSlot inspectWorldManagerSlot(Object bootstrap) throws ReflectiveOperationException {
+        Field field = findWorldManagerField(bootstrap.getClass());
+        field.setAccessible(true);
+        Object current = field.get(bootstrap);
+        if (current == null) {
+            return new WorldManagerSlot(field, null, WorldManagerSlotState.NOT_READY);
+        }
+        if (current instanceof ShiftedWorldManager wrapper) {
+            return new WorldManagerSlot(field, wrapper, WorldManagerSlotState.ALREADY_WRAPPED);
+        }
+        if (current instanceof WorldManager manager) {
+            return new WorldManagerSlot(field, manager, WorldManagerSlotState.READY);
+        }
+        throw new IllegalStateException("unexpected world manager: " + current);
+    }
+
     /**
      * Geyser keeps its {@link WorldManager} on the platform bootstrap, usually in a private field, so
      * this is the extension's single guarded reflection point. If the field cannot be found or written,
      * Hauteur still removes block/placement desync (packet layer) but keeps the documented limitation that
      * session-aware direct world reads (collision corrections) may still disagree on platforms where
      * the manager is consulted; the log says so explicitly.
+     *
+     * <p>On Geyser-Spigot the world manager is published after {@code GeyserImpl.start()} returns, which is
+     * after the post-initialize event this extension listens to. A {@code null} field is therefore "not ready
+     * yet", not an incompatibility: we retry on the next session and on a short conditional check until the
+     * bootstrap publishes a manager or the extension stops.</p>
      */
-    private void installShiftedWorldManager() {
+    private synchronized void installShiftedWorldManager() {
         try {
-            Object bootstrap = GeyserImpl.getInstance().getBootstrap();
+            GeyserImpl geyser = GeyserImpl.getInstance();
+            Object bootstrap = geyser == null ? null : geyser.getBootstrap();
             if (bootstrap == null) {
-                throw new IllegalStateException("no bootstrap");
-            }
-            Field field = findWorldManagerField(bootstrap.getClass());
-            field.setAccessible(true);
-            Object current = field.get(bootstrap);
-            if (current instanceof ShiftedWorldManager shifted) {
-                // Already wrapped by an earlier enable cycle (enabled -> reload -> still enabled). Re-wrapping
-                // would double-shift, so the existing wrap is adopted. Its delegate is the real original, which
-                // is what a later disable must restore; leaving the wrapper in place would shift reads forever.
-                this.worldManagerField = field;
-                this.originalWorldManager = shifted.delegate();
-                worldManagerShifted = true;
+                worldManagerShifted = false;
+                scheduleWorldManagerInstallRetry("bootstrap not ready yet");
                 return;
             }
-            if (!(current instanceof WorldManager manager)) {
-                throw new IllegalStateException("unexpected world manager: " + current);
+            WorldManagerSlot slot = inspectWorldManagerSlot(bootstrap);
+            switch (slot.state) {
+                case ALREADY_WRAPPED -> {
+                    ShiftedWorldManager shifted = (ShiftedWorldManager) slot.current;
+                    this.worldManagerField = slot.field;
+                    this.originalWorldManager = shifted.delegate();
+                    worldManagerShifted = true;
+                    cancelWorldManagerInstallRetry();
+                    return;
+                }
+                case NOT_READY -> {
+                    worldManagerShifted = false;
+                    scheduleWorldManagerInstallRetry("world manager not published yet");
+                    return;
+                }
+                case READY -> {
+                    // Re-read under the same synchronized block: only replace a field that is still the original.
+                    Object latest = slot.field.get(bootstrap);
+                    if (latest instanceof ShiftedWorldManager) {
+                        installShiftedWorldManager(); // will take the ALREADY_WRAPPED branch
+                        return;
+                    }
+                    if (latest != slot.current) {
+                        worldManagerShifted = false;
+                        scheduleWorldManagerInstallRetry("world manager changed while installing");
+                        return;
+                    }
+                    slot.field.set(bootstrap,
+                        new ShiftedWorldManager(slot.current, this::currentOffset, ShiftedWorldManager.readsRealWorld(slot.current)));
+                    this.worldManagerField = slot.field;
+                    this.originalWorldManager = slot.current;
+                    worldManagerShifted = true;
+                    worldManagerInstallDeferred = false;
+                    cancelWorldManagerInstallRetry();
+                    extension.logger().info("[Hauteur] world manager wrapped: session-aware direct reads now follow the window");
+                }
             }
-            field.set(bootstrap,
-                new ShiftedWorldManager(manager, this::currentOffset, ShiftedWorldManager.readsRealWorld(manager)));
-            this.worldManagerField = field;
-            this.originalWorldManager = manager;
-            worldManagerShifted = true;
-            extension.logger().info("[Hauteur] world manager wrapped: session-aware direct reads now follow the window");
         } catch (Throwable t) {
             worldManagerShifted = false;
+            cancelWorldManagerInstallRetry();
             extension.logger().warning("[Hauteur] could not wrap the platform world manager (" + t
                 + "); high-altitude movement corrections from Geyser-side direct world reads may still occur -"
                 + " run /hauteur doctor after updating Geyser");
+        }
+    }
+
+    private void scheduleWorldManagerInstallRetry(String reason) {
+        if (!running || worldManagerShifted) {
+            return;
+        }
+        if (!worldManagerInstallDeferred) {
+            worldManagerInstallDeferred = true;
+            extension.logger().info("[Hauteur] world manager not wrapped yet (" + reason
+                + "); Hauteur will install the wrapper when it becomes available (session init/join or conditional retry)");
+        }
+        if (worldManagerRetry != null) {
+            return;
+        }
+        GeyserImpl geyser = GeyserImpl.getInstance();
+        if (geyser == null) {
+            return;
+        }
+        try {
+            final java.util.concurrent.atomic.AtomicInteger attempts = new java.util.concurrent.atomic.AtomicInteger();
+            worldManagerRetry = geyser.getScheduledThread().scheduleWithFixedDelay(() -> {
+                try {
+                    if (!running || worldManagerShifted) {
+                        cancelWorldManagerInstallRetry();
+                        return;
+                    }
+                    if (attempts.incrementAndGet() > 150) { // ~30s
+                        extension.logger().warning("[Hauteur] world manager still not published after conditional retries;"
+                            + " Hauteur will keep trying on session init/join; run /hauteur doctor to confirm");
+                        cancelWorldManagerInstallRetry();
+                        return;
+                    }
+                    installShiftedWorldManager();
+                } catch (Throwable ignored) {
+                    // installShiftedWorldManager already logs real failures; keep the retry alive
+                }
+            }, 200, 200, TimeUnit.MILLISECONDS);
+        } catch (Throwable t) {
+            // No scheduler: session-init/join will still try.
+        }
+    }
+
+    private void cancelWorldManagerInstallRetry() {
+        ScheduledFuture<?> task = worldManagerRetry;
+        worldManagerRetry = null;
+        if (task != null) {
+            task.cancel(false);
         }
     }
 

@@ -2,6 +2,9 @@ package io.github.maxlananas.hauteur.session;
 
 import io.github.maxlananas.hauteur.pipeline.PlayerSession;
 import org.cloudburstmc.math.vector.Vector3f;
+import org.geysermc.geyser.entity.type.Entity;
+import org.geysermc.geyser.entity.type.ItemFrameEntity;
+import org.geysermc.geyser.entity.type.PaintingEntity;
 import org.geysermc.geyser.session.GeyserSession;
 
 /** {@link PlayerSession} over a live Geyser session. Every call delegates; nothing is cached here. */
@@ -69,5 +72,85 @@ public final class GeyserPlayerSession implements PlayerSession {
         // The argument is a client-frame Y. The shifted world manager maps it to where Geyser reads the block: the real
         // world (offset added) or the window-space chunk cache (passed through). The caller never adds the offset.
         return session.getGeyser().getWorldManager().getBlockAt(session, x, y, z);
+    }
+
+    @Override
+    public void rehomeEntities(int fromOffset, int toOffset) {
+        int delta = fromOffset - toOffset;
+        if (delta == 0) {
+            return;
+        }
+        Entity player = session.getPlayerEntity();
+        for (Entity entity : session.getEntityCache().getEntitiesUnsafe().values()) {
+            if (entity == player || !entity.isValid()) {
+                continue;
+            }
+            Vector3f pos = entity.position();
+            if (pos == null) {
+                continue;
+            }
+            // Item frames and paintings are hanging entities backed by Bedrock block-entity / painting packets
+            // and keep internal caches keyed by block position. Re-homing them safely requires version-specific
+            // cache surgery (or a Geyser-side respawn API); a naive moveAbsolute would desync those caches.
+            // They remain a documented limitation.
+            if (entity instanceof ItemFrameEntity || entity instanceof PaintingEntity) {
+                continue;
+            }
+            Vector3f shifted = Vector3f.from(pos.getX(), pos.getY() + delta, pos.getZ());
+            entity.moveAbsolute(shifted, entity.getYaw(), entity.getPitch(), entity.getHeadYaw(),
+                entity.isOnGround(), true);
+        }
+        rehomeWaypoints(delta);
+    }
+
+    /**
+     * Best-effort Y re-home for coordinate waypoints (locator-bar markers). The waypoint cache does not
+     * expose a public iteration/update API, so this uses the Geyser 2.12.2 layout reflectively and fails
+     * closed (no throw) if the layout differs.
+     */
+    private void rehomeWaypoints(int delta) {
+        try {
+            Object cache = session.getWaypointCache();
+            java.lang.reflect.Field mapField = cache.getClass().getDeclaredField("waypoints");
+            mapField.setAccessible(true);
+            Object rawMap = mapField.get(cache);
+            if (!(rawMap instanceof java.util.Map<?, ?> map)) {
+                return;
+            }
+            java.lang.reflect.Field bedrockField = null;
+            java.lang.reflect.Method setPosition = null;
+            java.lang.reflect.Method sendLocation = null;
+            for (Object wp : map.values()) {
+                if (wp == null || !wp.getClass().getName().endsWith("CoordinatesWaypoint")) {
+                    continue;
+                }
+                Class<?> base = wp.getClass().getSuperclass();
+                if (bedrockField == null) {
+                    bedrockField = base.getDeclaredField("bedrockWaypoint");
+                    bedrockField.setAccessible(true);
+                    setPosition = base.getDeclaredMethod("setPosition", Vector3f.class);
+                    setPosition.setAccessible(true);
+                    sendLocation = base.getDeclaredMethod("sendLocationPacket");
+                    sendLocation.setAccessible(true);
+                }
+                Object bedrockWaypoint = bedrockField.get(wp);
+                if (bedrockWaypoint == null) {
+                    continue;
+                }
+                Object worldPos = bedrockWaypoint.getClass().getMethod("getWorldPosition").invoke(bedrockWaypoint);
+                if (worldPos == null) {
+                    continue;
+                }
+                Object posObj = worldPos.getClass().getMethod("getPosition").invoke(worldPos);
+                if (!(posObj instanceof Vector3f pos)) {
+                    continue;
+                }
+                Vector3f shifted = Vector3f.from(pos.getX(), pos.getY() + delta, pos.getZ());
+                setPosition.invoke(wp, shifted);
+                sendLocation.invoke(wp);
+            }
+        } catch (Throwable ignored) {
+            // Best-effort: entity re-homing above is the critical path; waypoint cache layout may differ.
+        }
     }
 }

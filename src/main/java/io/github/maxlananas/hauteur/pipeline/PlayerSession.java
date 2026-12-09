@@ -32,4 +32,11 @@ public interface PlayerSession {
 
     /** Block state id at a position in the client frame, as Geyser's world manager reports it. */
     int blockAt(int x, int y, int z);
+
+    /**
+     * Re-homes entities and markers already known to the client after a window switch. The implementation
+     * must update both the session's stored position (used for future relative movement) and the Bedrock
+     * client's position. {@code fromOffset} and {@code toOffset} are the old and new window offsets.
+     */
+    default void rehomeEntities(int fromOffset, int toOffset) { }
 }

@@ -69,7 +69,10 @@ lock is.
    journaled block and block-entity changes that fall inside the visible window.
 4. For switches not caused by a server teleport, snap the client with a `ClientboundTeleportEntityPacket` for
    the player's id. Geyser maps that to a `TELEPORT` MovePlayer for the Bedrock client.
-5. Schedule `unfreeze(epoch)` after `freeze-ms`. A stale epoch does nothing.
+5. Re-home other entities/markers known to the Geyser session (best effort). Ordinary entities are moved by
+   `Entity.moveAbsolute()` with the window delta; coordinate waypoints are repositioned reflectively. Item frames
+   and paintings are intentionally skipped because their Bedrock-side representation depends on internal caches.
+6. Schedule `unfreeze(epoch)` after `freeze-ms`. A stale epoch does nothing.
 
 `unfreeze` flushes held packets (see below), re-checks destroyed-block ghosts, clears `frozen`, and then evaluates
 whether another switch is needed. A teleport that arrived during the freeze is therefore not lost.
@@ -180,6 +183,11 @@ quarantined types with the first error, so that a deterministic failure can be d
 `ShiftedWorldManager` wraps Geyser's `WorldManager`, so that direct, session-aware reads (collision correction,
 swimming and climbing checks, container checks, decorated pots) resolve through the caller's offset. Installation is
 the only reflection point in the extension, and it is reported by `/hauteur doctor`.
+
+On Geyser-Spigot the bootstrap world-manager field is present but `null` during the post-initialize event (the
+plugin publishes the manager after `GeyserImpl.start()` returns). Hauteur classifies that as "not ready yet" and
+retries on session init/join plus a short conditional scheduler check, instead of logging a fatal incompatibility
+and giving up.
 
 The wrapper adds the offset only where Geyser reads the real world, and it uses Geyser's own rule for that: the
 platform owns its world (`hasOwnChunkCache()`, Geyser-Spigot) or the session's Erosion backend is active. Otherwise

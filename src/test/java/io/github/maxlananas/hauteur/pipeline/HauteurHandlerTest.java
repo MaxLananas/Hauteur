@@ -69,6 +69,9 @@ class HauteurHandlerTest {
         int chunkHeight;
         boolean deferWorldSetup;
         final List<Runnable> worldTasks = new ArrayList<>();
+        int rehomeFrom = Integer.MIN_VALUE;
+        int rehomeTo = Integer.MIN_VALUE;
+        int rehomeCalls = 0;
 
         @Override
         public void afterWorldPacket(Runnable task) {
@@ -123,6 +126,13 @@ class HauteurHandlerTest {
         @Override
         public int blockAt(int x, int y, int z) {
             return 0;
+        }
+
+        @Override
+        public void rehomeEntities(int fromOffset, int toOffset) {
+            rehomeCalls++;
+            rehomeFrom = fromOffset;
+            rehomeTo = toOffset;
         }
     }
 
@@ -541,5 +551,51 @@ class HauteurHandlerTest {
 
         assertEquals(TARGET_OFFSET, rig.state.offset(), "the window still switches");
         assertTrue(rig.drainInbound().isEmpty(), "but a not-yet-spawned client is not snapped");
+    }
+
+    @Test
+    void switchRehomesTrackedEntitiesIntoNewWindow() {
+        Rig rig = new Rig(windowNeeded());
+
+        rig.sendMove(rig.move(HIGH_REAL_Y));
+        rig.endFreeze();
+
+        assertEquals(TARGET_OFFSET, rig.state.offset());
+        assertEquals(1, rig.session.rehomeCalls, "a window switch must re-home existing entities once");
+        assertEquals(0, rig.session.rehomeFrom);
+        assertEquals(TARGET_OFFSET, rig.session.rehomeTo);
+    }
+
+    @Test
+    void detachRehomesTrackedEntitiesBackToRealSpace() {
+        Rig rig = new Rig(windowNeeded());
+        rig.sendMove(rig.move(HIGH_REAL_Y));
+        rig.endFreeze();
+        int callsAfterSwitch = rig.session.rehomeCalls;
+
+        rig.channel.pipeline().remove(HauteurHandler.HANDLER_NAME);
+
+        assertEquals(0, rig.state.offset());
+        assertEquals(callsAfterSwitch + 1, rig.session.rehomeCalls);
+        assertEquals(TARGET_OFFSET, rig.session.rehomeFrom);
+        assertEquals(0, rig.session.rehomeTo);
+    }
+
+    @Test
+    void switchBackRehomesTrackedEntitiesToOriginalFrame() {
+        Rig rig = new Rig(windowNeeded());
+        rig.sendMove(rig.move(HIGH_REAL_Y));
+        rig.endFreeze();
+        assertEquals(TARGET_OFFSET, rig.state.offset());
+
+        // Client Y -10 in a frame offset by 64 means real Y 54: below the window, so the policy allows
+        // an immediate corrective switch back without waiting for the cooldown.
+        rig.sendMove(rig.move(-10));
+        rig.endFreeze();
+
+        assertEquals(0, rig.state.offset(), "window should return to real space");
+        assertEquals(2, rig.session.rehomeCalls, "one re-home per switch");
+        assertEquals(TARGET_OFFSET, rig.session.rehomeFrom);
+        assertEquals(0, rig.session.rehomeTo);
     }
 }
