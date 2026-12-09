@@ -337,9 +337,22 @@ try:
         # Soft assertion: entity re-home is best-effort and packet naming varies; the unit tests cover the call.
         print('WARN: no entity move packet observed after switch (see JSONL logs)')
 
-    # Move to Overworld before disconnect so reconnect doesn't depend on End->Overworld transition.
-    server.command('execute in minecraft:overworld run tp HauteurBot 10 100 10')
-    time.sleep(3)
+    # End -> Overworld return after windowing (regression: must not strand the client).
+    # Repeated to catch timing-sensitive failures.
+    for i in range(3):
+        cursor, _ = teleport_coherent(server, client, 'minecraft:overworld', 10, 100, 10,
+                                      after=cursor, expect_dimension_reset=True,
+                                      label=f'end->overworld after window switch #{i+1}')
+        # Back to End and force a window switch before returning again.
+        cursor, _ = teleport_coherent(server, client, 'minecraft:the_end', 0, 100, 0,
+                                      after=cursor, expect_dimension_reset=True,
+                                      label=f'return to end y=100 #{i+1}')
+        cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
+                          after=cursor, expect_window_switch=True)
+    # Final return to Overworld for reconnect/reset tests.
+    cursor, _ = teleport_coherent(server, client, 'minecraft:overworld', 10, 100, 10,
+                                  after=cursor, expect_dimension_reset=True,
+                                  label='end->overworld final')
 
     # Disconnect/reconnect.
     old_client = client
@@ -358,6 +371,11 @@ try:
                                   after=cursor, expect_dimension_reset=True, label='reconnect end y=100')
     cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
                       after=cursor, expect_window_switch=True)
+
+    # End -> Overworld return after reconnect + window switch.
+    cursor, _ = teleport_coherent(server, client, 'minecraft:overworld', 10, 100, 10,
+                                  after=cursor, expect_dimension_reset=True,
+                                  label='reconnect end->overworld after window switch')
 
     # Reload Geyser and ensure Hauteur stays attached / wrapper remains.
     server_cursor = len(server.lines)
