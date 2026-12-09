@@ -188,8 +188,20 @@ try:
     # Problem 1 regression: the world-manager wrapper must be installed. The old code failed when the
     # Spigot bootstrap had not published the world manager yet at post-init. Session init/join is the
     # deterministic fallback, so check after the bot has connected.
-    server.wait(lambda line: '[Hauteur] world manager wrapped' in line, 45,
-                label='world manager wrapper installed')
+    try:
+        server.wait(lambda line: '[Hauteur] world manager wrapped' in line, 45,
+                    label='world manager wrapper installed')
+    except RuntimeError:
+        print('=== HAUTEUR DIAGNOSTICS ===')
+        diag = []
+        for line in server.lines:
+            if 'hauteur' in line.lower():
+                msg = 'DIAG: ' + line.rstrip()
+                print(msg)
+                diag.append(line.rstrip())
+        print('=== END DIAGNOSTICS ===')
+        (log_dir / 'probe-result.log').write_text('\n'.join(diag) + '\n')
+        raise
     if server.has(lambda line: 'could not wrap the platform world manager' in line):
         raise AssertionError('World manager wrapper was not installed (regression of problem 1)')
 

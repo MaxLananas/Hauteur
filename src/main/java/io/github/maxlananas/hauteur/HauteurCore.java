@@ -505,7 +505,12 @@ public final class HauteurCore implements PipelineSettings {
                         cancelWorldManagerInstallRetry();
                         return;
                     }
-                    if (attempts.incrementAndGet() > 150) { // ~30s
+                    int n = attempts.incrementAndGet();
+                    if (n == 1 || n % 50 == 0) {
+                        extension.logger().info("[Hauteur] world-manager wrap retry #" + n
+                            + (worldManagerShifted ? " (already wrapped)" : ""));
+                    }
+                    if (n > 150) { // ~30s
                         extension.logger().warning("[Hauteur] world manager still not published after conditional retries;"
                             + " Hauteur will keep trying on session init/join; run /hauteur doctor to confirm");
                         cancelWorldManagerInstallRetry();
