@@ -75,18 +75,26 @@ try:
     server = Process('server', ['java', '-Xms512M', '-Xmx2G', '-jar', 'paper.jar', 'nogui'], root)
     server.wait(lambda line: 'Done (' in line and 'For help' in line, 300)
     server.wait(lambda line: 'Started Geyser on UDP port' in line, 90)
+    server.command('datapack list enabled')
+    server.wait(lambda line: 'nullscape' in line.lower() and 'enabled' in line.lower(), 20)
+    server.wait(lambda line: '[Hauteur] windowed height support active' in line, 20)
     client = Process('client', ['node', str(root / 'bedrock-client.cjs')], root)
     client.wait(lambda line: 'TEST_CLIENT_SPAWNED' in line, 100)
     server.command('gamemode creative HauteurBot')
     for y in (100, 350, 120):
         # Let the headless client receive each teleport and chunk stream before the next one.
         cursor = len(client.lines)
+        server_cursor = len(server.lines)
         server.command(f'execute in minecraft:the_end run tp HauteurBot 0 {y} 0')
+        server.wait(lambda line: 'Teleported HauteurBot to' in line, 45, server_cursor)
         client.wait(lambda line: 'PACKET move_player' in line, 45, cursor)
+        if y == 350:
+            server.wait(lambda line: '[Hauteur]' in line and 'height window' in line, 45, server_cursor)
+            client.wait(lambda line: 'PACKET level_chunk' in line, 45, cursor)
         time.sleep(3)
     server.command('execute in minecraft:the_end run summon minecraft:pig 2 120 2')
     time.sleep(3)
-    print('PROBE COMPLETE: spawn and three teleport packets observed; inspect coordinates and world in logs')
+    print('PROBE COMPLETE: Nullscape enabled; client spawned, three teleports and a window switch with chunk traffic observed')
 finally:
     if client:
         client.stop()

@@ -113,6 +113,11 @@ jobs:
           (bash dev/integration/setup.sh && python3 dev/integration/run.py) > "$RUNNER_TEMP/integration-output.log" 2>&1
           result=$?
           cat "$RUNNER_TEMP/integration-output.log"
+          if [ "$result" -eq 0 ]; then
+            grep -E 'server: .*([Nn]ullscape|height window|Teleported)|client: TEST_CLIENT|PROBE COMPLETE' "$RUNNER_TEMP/integration-output.log" | while IFS= read -r line; do
+              printf '::notice::%s\n' "$(printf '%s' "$line" | tr -d '\r' | cut -c1-500 | sed 's/%/%25/g')"
+            done
+          fi
           if [ "$result" -ne 0 ]; then
             tail -25 "$RUNNER_TEMP/integration-output.log" | while IFS= read -r line; do
               printf '::error::%s\n' "$(printf '%s' "$line" | tr -d '\r' | sed 's/%/%25/g')"
