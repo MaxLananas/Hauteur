@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GEYSER_VERSION: ${{ vars.GEYSER_VERSION || '2.11.2-SNAPSHOT' }}
+  GEYSER_VERSION: ${{ vars.GEYSER_VERSION || '2.12.2-SNAPSHOT' }}
   GEYSER_DRIFT: ${{ inputs.geyser_drift == true }}
 
 jobs:

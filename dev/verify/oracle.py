@@ -25,22 +25,22 @@ def windowing_needed(java_min_y, java_max_y, client_min_y, client_height):
 def max_useful_offset(java_max_y, client_min_y, client_height):
     return floor_to_section(java_max_y - client_min_y - client_height)
 
-def target_offset(real_y, client_min_y, client_height, max_offset):
-    if max_offset <= 0:
+def target_offset(real_y, client_min_y, client_height, max_offset, min_offset=0):
+    if not math.isfinite(real_y):
         return 0
     centered = real_y - (client_min_y + client_height / 2.0)
     snapped = math.floor(centered / SECTION + 0.5) * SECTION  # Java Math.floor, not int() truncation
-    return max(0, min(max_offset, snapped))
+    return max(min_offset, min(max_offset, snapped))
 
-def should_switch(real_y, current_offset, client_min_y, client_height, margin, max_offset):
+def should_switch(real_y, current_offset, client_min_y, client_height, margin, max_offset, min_offset=0):
     # Mirrors WindowRules.shouldSwitch: the margin is capped so the post-switch band never reaches a trigger zone.
     effective_margin = max(0, min(margin, client_height // 2 - SECTION))
     client_y = real_y - current_offset
     near_top = client_y >= client_min_y + client_height - effective_margin
-    near_bottom = current_offset > 0 and client_y <= client_min_y + effective_margin
+    near_bottom = current_offset > min_offset and client_y <= client_min_y + effective_margin
     if not near_top and not near_bottom:
         return False
-    return target_offset(real_y, client_min_y, client_height, max_offset) != current_offset
+    return target_offset(real_y, client_min_y, client_height, max_offset, min_offset) != current_offset
 
 EMPTY_SECTION = bytes([0, 0, 0, 0, 0, 0, 0, 0])
 BLOCK_MAX_PALETTE_BITS = 8

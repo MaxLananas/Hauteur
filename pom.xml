@@ -57,7 +57,7 @@
           netty classes it provides are the exact runtime classes - they are compileOnly here and
           never bundled. Bump together with the target Geyser build and re-run /hauteur doctor.
         -->
-        <geyser.version>2.11.2-SNAPSHOT</geyser.version>
+        <geyser.version>2.12.2-SNAPSHOT</geyser.version>
         <junit.version>6.1.3</junit.version>
     </properties>
 

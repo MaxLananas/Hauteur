@@ -193,18 +193,13 @@ public final class HauteurCommand {
         if (!w.needed()) {
             send(session, "§a✔ §7every real coordinate already fits the client range; Hauteur stays fully passive");
         } else {
-            send(session, "§7windowing: §aengaged §7(world top " + (w.javaMaxY() - 1) + " > client top "
-                + (w.clientMinY() + w.clientHeight() - 1) + ")");
+            send(session, "§7windowing: §aengaged §7(offset range " + w.minOffset() + ".." + w.maxOffset() + ")");
             int top = WindowRules.reachableBlockTop(w.javaMaxY(), w.clientMinY(), w.clientHeight(), w.maxOffset());
             send(session, "§7highest placeable real Y with current cap: §f" + top);
             int autoCap = WindowRules.maxUsefulOffset(w.javaMaxY(), w.clientMinY(), w.clientHeight());
             if (w.maxOffset() < autoCap) {
                 send(session, "§e! §7max-offset-blocks caps you below the automatic value: real Y "
                     + (top + 1) + ".." + (w.javaMaxY() - 1) + " remain unreachable. Set max-offset-blocks=0 for full reach.");
-            }
-            if (w.javaMinY() < w.clientMinY()) {
-                send(session, "§e! §7the world's floor is below the client window floor; below real Y "
-                    + w.clientMinY() + " content is clipped by the client itself (vanilla Geyser behaviour).");
             }
         }
         send(session, ok(state.offset() % 16 == 0) + " §7invariants: offset §f" + state.offset() + " (section-aligned: " + (state.offset() % 16 == 0) + ")"

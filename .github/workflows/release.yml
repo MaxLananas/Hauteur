@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  GEYSER_VERSION: ${{ vars.GEYSER_VERSION || '2.11.2-SNAPSHOT' }}
+  GEYSER_VERSION: ${{ vars.GEYSER_VERSION || '2.12.2-SNAPSHOT' }}
 
 jobs:
   build:

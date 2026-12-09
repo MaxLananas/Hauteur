@@ -95,6 +95,9 @@ These are current, tested-or-documented facts, not promises:
 - **Not verified on a real Bedrock client.** Automated tests cover the Java-side translation and the decision
   logic only. Freeze timing, client adoption of the snap and visual results need the manual procedure in
   [VERIFICATION.md](docs/VERIFICATION.md).
+- **Custom dimension bounds are not fully supported.** Signed offsets can move the window below the client floor,
+  but shifted chunks are constrained by Geyser’s Java dimension section array and may be clipped. Nullscape and
+  dimension transitions have not been validated on a live client.
 - **Client adoption is inferred from time.** Hauteur does not receive an acknowledgement that the Bedrock client
   has adopted a new frame. The freeze lasts `freeze-ms`, and held packets are resolved by plausibility.
 - **Ambiguous packets are dropped.** When a switch is small (for example a clamp at the world edge) and both

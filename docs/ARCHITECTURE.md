@@ -5,7 +5,7 @@ that implements it or the test that checks it.
 
 ## Model
 
-Per player, one integer: the offset `O`, a non-negative multiple of 16 with `O <= Omax`.
+Per player, one integer: the offset `O`, a signed multiple of 16 with `Omin <= O <= Omax`.
 
 ```
 clientY = realY - O      (Bedrock client and Geyser's translators)
@@ -16,10 +16,11 @@ realY   = clientY + O    (Java server)
   offsets, `MoveEntityPos` deltas, relative teleport components) are never changed.
 - `Omax = floor16(javaMaxY - clientMinY - clientHeight)`. A larger offset would push the top of the world below
   the client floor without making anything reachable.
-- The target offset centres the player in the window: `O* = snap16(clamp(realY - center, 0, Omax))`.
+- The target offset centres the player in the window: `O* = clamp(snap16(realY - center), Omin, Omax)`.
   Implemented in `window/WindowRules`, mirrored in `dev/verify/oracle.py`.
-- `O >= 0` by design, so a real Y below the client floor (`javaMinY < clientMinY`) cannot be shown at any offset.
-  That bottom slice stays unreachable for the player. `HauteurCore` logs it once per session at join.
+- `Omin = min(0, floor16(javaMinY - clientMinY))` allows a negative offset for worlds below the client floor.
+  The resliced chunk still has the original Java dimension bounds, which can clip shifted sections outside those bounds;
+  signed offsets alone do not guarantee support for arbitrary dimension layouts.
 - If the real dimension fits the client window, `WindowConfig.needed` is false and the pipeline does nothing
   except watch login and respawn.
 

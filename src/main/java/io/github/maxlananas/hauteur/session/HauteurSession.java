@@ -39,11 +39,12 @@ public final class HauteurSession {
                 if (maxOffsetOverride > 0) {
                     maxOffset = Math.min(maxOffsetOverride, maxOffset);
                 }
-                if (maxOffset <= 0) {
-                    needed = false;
-                }
             }
             return new WindowConfig(needed, javaMinY, javaMaxY, clientMinY, clientHeight, maxOffset);
+        }
+
+        public int minOffset() {
+            return needed ? WindowRules.minUsefulOffset(javaMinY, clientMinY) : 0;
         }
 
         public WindowedChunks.Params chunkParams(int offset) {

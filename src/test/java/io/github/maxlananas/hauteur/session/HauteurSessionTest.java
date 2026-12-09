@@ -51,16 +51,12 @@ class HauteurSessionTest {
     }
 
     @Test
-    void windowingStaysOffWhenNoNonNegativeOffsetCanHelp() {
-        // The world starts below the client floor, but its top already fits. A non-negative offset moves
-        // content down in client space, which only makes the bottom worse. floorToSection(200 - 256) = -64,
-        // so the useful maximum is not positive.
-        HauteurSession.WindowConfig w = HauteurSession.WindowConfig.of(-64, 200, 0, 256, 0);
-        assertFalse(w.needed());
+    void windowingCanReachBelowClientFloor() {
+        HauteurSession.WindowConfig w = HauteurSession.WindowConfig.of(-64, 192, 0, 256, 0);
+        assertTrue(w.needed());
+        assertEquals(-64, w.minOffset());
         assertEquals(0, w.maxOffset());
-
-        // an override cannot switch on what the window rules rule out
-        assertFalse(HauteurSession.WindowConfig.of(-64, 200, 0, 256, 512).needed());
+        assertTrue(HauteurSession.WindowConfig.of(-64, 192, 0, 256, 512).needed());
     }
 
     @Test

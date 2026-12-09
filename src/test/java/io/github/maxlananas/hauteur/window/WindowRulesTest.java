@@ -11,6 +11,15 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WindowRulesTest {
+
+    @Test
+    void negativeOffsetsReachBelowTheClientFloor() {
+        assertEquals(-64, WindowRules.minUsefulOffset(-64, 0));
+        assertEquals(-64, WindowRules.targetOffset(-64, 0, 256, -64, 0));
+        assertTrue(WindowRules.shouldSwitch(-32, 0, 0, 256, 64, -64, 0));
+        assertTrue(WindowRules.shouldSwitch(190, -64, 0, 256, 64, -64, 0));
+        assertEquals(0, WindowRules.targetOffset(190, 0, 256, -64, 0));
+    }
     // Extended-height overworld client: Y [-512, 512), BTE-like server up to 1952.
     private static final int C_MIN = -512;
     private static final int C_H = 1024;
