@@ -104,8 +104,22 @@ jobs:
           ITEST_DIR: ${{ runner.temp }}/hauteur-integration
         run: |
           set -euo pipefail
-          bash dev/integration/setup.sh
-          python3 dev/integration/run.py
+          set +e
+          (bash dev/integration/setup.sh && python3 dev/integration/run.py) > "$RUNNER_TEMP/integration-output.log" 2>&1
+          result=$?
+          cat "$RUNNER_TEMP/integration-output.log"
+          if [ "$result" -ne 0 ]; then
+            tail -25 "$RUNNER_TEMP/integration-output.log" | while IFS= read -r line; do
+              printf '::error::%s\n' "$(printf '%s' "$line" | tr -d '\r' | sed 's/%/%25/g')"
+            done
+            for log in "$ITEST_DIR"/logs/*.log; do
+              [ -f "$log" ] || continue
+              tail -30 "$log" | while IFS= read -r line; do
+                printf '::warning::%s\n' "$(printf '%s' "$line" | tr -d '\r' | cut -c1-500 | sed 's/%/%25/g')"
+              done
+            done
+          fi
+          exit "$result"
       - name: Upload isolated integration logs
         if: ${{ always() && inputs.integration == true }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
