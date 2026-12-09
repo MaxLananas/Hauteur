@@ -582,20 +582,21 @@ class HauteurHandlerTest {
     }
 
     @Test
-    void switchBackRehomesTrackedEntitiesToOriginalFrame() {
+    void switchBackDownRehomesTrackedEntitiesToLowerWindow() {
         Rig rig = new Rig(windowNeeded());
         rig.sendMove(rig.move(HIGH_REAL_Y));
         rig.endFreeze();
         assertEquals(TARGET_OFFSET, rig.state.offset());
 
         // Client Y -10 in a frame offset by 64 means real Y 54: below the window, so the policy allows
-        // an immediate corrective switch back without waiting for the cooldown.
+        // an immediate corrective switch. The centred target for real Y 54 in this [-64,320) dimension
+        // is offset -64 (not 0), which keeps the player inside the client window.
         rig.sendMove(rig.move(-10));
         rig.endFreeze();
 
-        assertEquals(0, rig.state.offset(), "window should return to real space");
+        assertEquals(-64, rig.state.offset(), "window should switch to the centred target for low real Y");
         assertEquals(2, rig.session.rehomeCalls, "one re-home per switch");
         assertEquals(TARGET_OFFSET, rig.session.rehomeFrom);
-        assertEquals(0, rig.session.rehomeTo);
+        assertEquals(-64, rig.session.rehomeTo);
     }
 }
