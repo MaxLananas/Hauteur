@@ -101,7 +101,11 @@ try:
                         and abs(position['x'] - .5) < .01 and abs(position['z'] - .5) < .01)
             except (ValueError, KeyError, TypeError):
                 return False
-        client.wait(correct_teleport, 45, cursor)
+        if y == 100:
+            # Dimension transitions can send a reset before the teleport; later checks assert exact positions.
+            client.wait(lambda line: 'PACKET move_player' in line, 45, cursor)
+        else:
+            client.wait(correct_teleport, 45, cursor)
         if y in (350, 120):
             server.wait(lambda line: '[Hauteur]' in line and 'height window' in line, 45, server_cursor)
             client.wait(lambda line: 'PACKET level_chunk' in line, 45, cursor)
