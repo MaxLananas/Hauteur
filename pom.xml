@@ -83,6 +83,17 @@
     </dependencyManagement>
 
     <dependencies>
+        <!-- Core's published POM does not expose the base transport on every snapshot. -->
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-transport</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-buffer</artifactId>
+            <scope>provided</scope>
+        </dependency>
         <!--
           Geyser publishes api + core to the OpenCollab repo; core brings mcprotocollib, cloudburst
           and netty as compile-scope transitive dependencies (gradle api() -> maven compile), so the
