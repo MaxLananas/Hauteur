@@ -133,6 +133,9 @@ public final class SectionCodec {
                 // palette loop and parse the storage at the wrong offset, so it is rejected instead.
                 throw new FormatException("negative palette size");
             }
+            if (paletteEntries > (1 << bitsPerEntry)) {
+                throw new FormatException("palette exceeds its bit width");
+            }
             for (int i = 0; i < paletteEntries; i++) {
                 pos = skipVarint(data, pos);
             }

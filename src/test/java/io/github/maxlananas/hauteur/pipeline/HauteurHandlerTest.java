@@ -61,6 +61,14 @@ class HauteurHandlerTest {
         boolean spawned = true;
         boolean hasEntity = true;
         final List<String> messages = new ArrayList<>();
+        int chunkMinY;
+        int chunkHeight;
+
+        @Override
+        public void setChunkBounds(int minY, int height) {
+            chunkMinY = minY;
+            chunkHeight = height;
+        }
 
         @Override
         public String bedrockUsername() {
@@ -204,6 +212,16 @@ class HauteurHandlerTest {
     private static ClientboundLevelChunkWithLightPacket chunk(int x, int z) {
         return new ClientboundLevelChunkWithLightPacket(x, z, new byte[64], Map.of(), new BlockEntityInfo[0],
             new LightUpdateData(new BitSet(), new BitSet(), new BitSet(), new BitSet(), List.of(), List.of()));
+    }
+
+    @Test
+    void activeDimensionUsesClientBoundsAndDetachRestoresJavaBounds() {
+        Rig rig = new Rig(windowNeeded());
+        assertEquals(0, rig.session.chunkMinY);
+        assertEquals(256, rig.session.chunkHeight);
+        rig.channel.pipeline().remove(rig.handler);
+        assertEquals(-64, rig.session.chunkMinY);
+        assertEquals(384, rig.session.chunkHeight);
     }
 
     @Test

@@ -85,6 +85,15 @@
             <artifactId>core</artifactId>
             <version>${geyser.version}</version>
             <scope>provided</scope>
+            <exclusions>
+                <!-- Geyser supplies this at runtime. Recent MCProtocolLib POMs reference a serializer
+                     artifact that is not published in the Geyser Maven repositories. Hauteur does not
+                     compile against it; excluding it keeps the provided-only dependency resolvable. -->
+                <exclusion>
+                    <groupId>org.geysermc.mcprotocollib</groupId>
+                    <artifactId>text-serializer-nbt</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
 
         <dependency>

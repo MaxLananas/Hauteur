@@ -197,24 +197,9 @@ box shifted and the result indexed as before.
 
 ## Replay cost
 
-Measured with `dev/bench/SectionCodecBench.java`, compiled with ECJ and run on the JRE 25 of a 2-vCPU sandbox
-(20 000 iterations per run, six runs in total; the ranges below are the min and max across them):
+A switch replays cached chunks on the event loop. `dev/bench/SectionCodecBench.java` exercises 26.3 section
+payloads, but does not measure Geyser translation, networking or the Bedrock client. Earlier published timings
+used synthetic data in the previous format and are not valid for 26.3. Measure on a staging server before deployment.
 
-| Payload | Size | Per chunk | Full cache (2048 chunks) |
-|---|---|---|---|
-| Sparse, 24 sections | 3.8 KB | 1.5 to 3.4 µs | 3 to 7 ms |
-| Dense, 24 sections | 8.9 KB | 3.8 to 4.8 µs | 8 to 10 ms |
-
-These numbers cover the reslice only. They exclude the packet encoding that Geyser performs for Bedrock, the network,
-and the client's own processing, which are likely to dominate. A switch's freeze is the fixed `freeze-ms` timer, not
-the replay time.
-
-Replays cover only the chunks the cache holds. The cache follows `ClientboundForgetLevelChunkPacket`, so it holds
-the chunks the server believes the client has loaded. The Bedrock client can unload chunks on its own render distance,
-and a replay would then resend those for nothing. How large that waste is has not been measured. Restricting the
-replay to the visible area would avoid it, but would also skip chunks the client still holds, so it needs a live
-measurement first.
-
-Even halving the reslice would save only about 1.5 to 5 ms per switch, against a 400 ms freeze. Changes to the replay path
-should come with a measurement that shows the freeze or the replayed volume going down.
-
+The chunk cache is bounded by both count and bytes; evictions or oversized chunks cannot be replayed and can
+leave stale terrain until the server sends those chunks again. See `/hauteur stats` and the README limitations.

@@ -111,25 +111,9 @@ javac -d /tmp/bench/classes src/main/java/io/github/maxlananas/hauteur/chunk/Sec
 java -cp /tmp/bench/classes SectionCodecBench 4000
 ```
 
-Result on the sandbox used for this branch: seven runs of 4000 iterations, ranges shown. The sandbox is
-shared and noisy, so read the ranges, not single values:
-
-| Payload | Size | Per chunk | Throughput | 2048 chunks (full cache) |
-|---|---|---|---|---|
-| sparse | 3.8 KB | 2.6 to 3.8 µs | 1.0 to 1.5 GB/s | 5 to 8 ms |
-| dense | 8.9 KB | 4.8 to 7.6 µs | 1.2 to 1.8 GB/s | 10 to 15 ms |
-
-Reading: the codec runs at memory-copy speed, so there is no algorithmic headroom to recover here. A switch
-replays every cached chunk (`replayWorld`). The cache is bounded by a chunk count (2048) and by a byte budget
-(`chunk-cache-max-megabytes`, default 96 MB). With the synthetic chunks above, the count limit binds first: a full
-cache holds about 8 MB (sparse) to 18 MB (dense), and its codec time is the 5 to 15 ms in the table. The byte budget
-would only bind for chunks averaging about 48 KiB or more, which was not measured; at the same throughput, 96 MB
-would take roughly 50 to 100 ms of codec time. Real chunks are larger than these synthetic ones, so the table is a
-floor, not an estimate for a live server. The replay also performs Netty pipeline writes, which this benchmark does
-not include.
-
-Not measured: the replay on a live server, `WindowedChunks` with real MCProtocolLib packets, packet translation
-per tick, and GC behaviour under load. Those remain open under item 11 above.
+Earlier timings used the previous payload format and do not apply to 26.3. The updated benchmark is a
+synthetic smoke test only; no representative 26.3 live-server timing has been recorded. The replay also performs
+Geyser translation and Netty writes, which the codec benchmark does not include.
 
 ## Known open items
 

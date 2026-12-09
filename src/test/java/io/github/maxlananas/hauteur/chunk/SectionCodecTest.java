@@ -229,6 +229,12 @@ class SectionCodecTest {
     }
 
     @Test
+    void paletteLargerThanBitWidthIsRejectedBeforeGeyserDecodesIt() {
+        byte[] section = {0, 0, 0, 0, 1, 3, 0, 1, 2};
+        assertThrows(SectionCodec.FormatException.class, () -> SectionCodec.sectionLength(section, 0));
+    }
+
+    @Test
     void negativeOffsetIsMalformedNotAnArrayFault() {
         assertThrows(SectionCodec.FormatException.class, () -> SectionCodec.sectionLength(new byte[8], -1));
     }

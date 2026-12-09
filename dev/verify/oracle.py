@@ -76,6 +76,8 @@ def skip_palette(data, p, max_list_bits, size):
         if count >= 2 ** 31:
             # SectionCodec reads the count as a Java int: a value at or above 2^31 is negative and rejected.
             raise FormatError("negative palette size")
+        if count > (1 << bits):
+            raise FormatError("palette exceeds its bit width")
         for _ in range(count):
             _, p = read_varint(data, p)
     if bits > 32:
