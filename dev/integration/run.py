@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run an isolated Paper/Geyser/Nullscape probe. Never use these offline settings on a real server."""
 import os
+import json
 import pathlib
 import queue
 import subprocess
@@ -62,7 +63,8 @@ try:
     server.stop()
     cfg = root / 'plugins/Geyser-Spigot/config.yml'
     config = cfg.read_text()
-    changes = {'  transport: nethernet': '  transport: both',
+    changes = {'  address: 0.0.0.0': '  address: 127.0.0.1',
+               '  transport: nethernet': '  transport: both',
                '  webrtc-port: 0': '  webrtc-port: 19133',
                '    stun-discovery: true': '    stun-discovery: false',
                '  auth-type: online': '  auth-type: offline',
@@ -87,7 +89,19 @@ try:
         server_cursor = len(server.lines)
         server.command(f'execute in minecraft:the_end run tp HauteurBot 0 {y} 0')
         server.wait(lambda line: 'Teleported HauteurBot to' in line, 45, server_cursor)
-        client.wait(lambda line: 'PACKET move_player' in line, 45, cursor)
+        expected_client_y = {100: 101.62, 350: 223.62, 120: 121.62}[y]
+        def correct_teleport(line):
+            marker = 'PACKET move_player '
+            if marker not in line:
+                return False
+            try:
+                packet = json.loads(line.split(marker, 1)[1])
+                position = packet['position']
+                return (packet['mode'] == 'teleport' and abs(position['y'] - expected_client_y) < .02
+                        and abs(position['x'] - .5) < .01 and abs(position['z'] - .5) < .01)
+            except (ValueError, KeyError, TypeError):
+                return False
+        client.wait(correct_teleport, 45, cursor)
         if y in (350, 120):
             server.wait(lambda line: '[Hauteur]' in line and 'height window' in line, 45, server_cursor)
             client.wait(lambda line: 'PACKET level_chunk' in line, 45, cursor)

@@ -14,6 +14,20 @@ Java-side logic. It is not evidence of how a Bedrock client behaves.
 | Test summary | `dev/verify/surefire_summary.py` | CI job summary | Per-suite counts read from the Surefire XML. Skipped tests must be justified. An unreadable report is named and excluded from the totals. |
 | Release consistency | `dev/release/check_release.py vX.Y.Z` | Release workflow | Tag equals `pom.xml` version, which is not a `-SNAPSHOT`; changelog section exists; tagged commit is on `main`. |
 
+### Isolated integration probe (manual CI dispatch)
+
+Run the **build** workflow on the working branch with `integration=true`. It builds the extension, starts an
+isolated Paper 26.3 build 244 server with Geyser and a Nullscape 26.3 datapack, and connects a headless
+`bedrock-protocol` client. The probe checks that Nullscape is enabled, the client spawns, the server teleports it
+in the End, the incoming Bedrock teleport positions are as expected, both directions of the height-window switch
+occur, and chunk packets arrive after each switch. Logs are uploaded as `integration-logs`. The runner downloads
+Paper, Geyser, Nullscape and npm dependencies; the selected Geyser snapshot and Nullscape release can change.
+
+The test uses **offline authentication and disabled Bedrock login verification**, loopback-bound for the disposable
+server. Never copy that configuration to a public server. The client is a protocol bot, not the official graphical
+Bedrock game: a pass does not verify rendering, collisions, player movement, block interactions, entity re-homing,
+or survival during normal play. Those still require the staging procedure below.
+
 ### What the JUnit suite covers
 
 - `session/ChunkCacheTest`: journal (latest state per position, block change supersedes block entity), strict
@@ -54,8 +68,8 @@ Java-side logic. It is not evidence of how a Bedrock client behaves.
   paths are not tested. They need a running Geyser. `ShiftedWorldManagerTest` tests the wrapper's read logic, with
   a stand-in delegate and both regimes (real world, session cache), not Geyser's own managers. `GeyserPlayerSession`
   and `GeyserDiagnostics` are thin delegations and are checked only by compilation and the manual procedure.
-- No test runs a real packet stream through Geyser's translators, and no test runs against a real Bedrock client.
-  The manual procedure, step 9, covers the detach path on a real client.
+- The optional integration probe exercises a real Geyser packet stream through a headless protocol client, but not
+  the official Bedrock game. The manual procedure, step 9, covers the detach path on an official client.
 
 - Test counts are read from the Surefire XML on each run and published as a check-run annotation on the commit. This
   document does not copy them: the number changes with every test added, and a copied number goes stale.
