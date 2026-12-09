@@ -270,24 +270,30 @@ public final class HauteurHandler extends ChannelDuplexHandler {
         try {
             session.afterWorldPacket(() -> {
                 boolean ready = false;
+                boolean stale = false;
                 try {
                     synchronized (freezeLock) {
-                        if (state.attached() && generation == state.worldGeneration()) {
-                            if (state.refreshWindow()) {
-                                configureChunkBounds();
-                                state.setWindowDirty(false);
-                                ready = true;
-                            }
+                        if (!state.attached() || generation != state.worldGeneration()) {
+                            stale = true;
+                        } else if (state.refreshWindow()) {
+                            configureChunkBounds();
+                            state.setWindowDirty(false);
+                            ready = true;
                         }
                     }
                 } catch (Throwable t) {
                     logger.error("[Hauteur] could not configure the new dimension", t);
                 }
                 final boolean dimensionReady = ready;
+                final boolean dimensionStale = stale;
                 try {
                     ctx.executor().execute(() -> {
                         if (!state.attached() || !ctx.channel().isActive()) {
                             releasePendingWorldPackets();
+                            return;
+                        }
+                        if (dimensionStale || generation != state.worldGeneration()) {
+                            // A newer world transition owns the barrier and its queue.
                             return;
                         }
                         if (!dimensionReady) {
@@ -906,8 +912,14 @@ public final class HauteurHandler extends ChannelDuplexHandler {
 
     private void configureChunkBounds() {
         HauteurSession.WindowConfig w = state.window();
-        if (w != null && w.needed()) {
+        if (w == null) {
+            return;
+        }
+        if (w.needed()) {
             session.setChunkBounds(w.clientMinY(), w.clientHeight());
+        } else {
+            // Restore real bounds after leaving a windowed dimension (passthrough).
+            session.setChunkBounds(w.javaMinY(), w.javaMaxY() - w.javaMinY());
         }
     }
 

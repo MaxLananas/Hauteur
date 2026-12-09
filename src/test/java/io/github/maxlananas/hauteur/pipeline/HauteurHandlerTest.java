@@ -301,6 +301,31 @@ class HauteurHandlerTest {
     }
 
     @Test
+    void respawnToPassthroughDimensionRestoresRealChunkBounds() {
+        // Regression: after windowing in a tall dimension (e.g. Nullscape End), returning to a
+        // passthrough dimension (e.g. vanilla Overworld) must restore the real chunk cache bounds.
+        // Otherwise Geyser keeps the previous client-window bounds and the dimension is broken.
+        Rig rig = new Rig(windowNeeded());
+        rig.sendMove(rig.move(HIGH_REAL_Y));
+        rig.endFreeze();
+        assertEquals(TARGET_OFFSET, rig.state.offset());
+        assertEquals(0, rig.session.chunkMinY);
+        assertEquals(256, rig.session.chunkHeight);
+
+        rig.session.deferWorldSetup = true;
+        rig.channel.writeInbound(new ClientboundRespawnPacket(null, false, false));
+        rig.window = windowNotNeeded(); // vanilla overworld: [-64,320) inside [-64,320)
+        assertEquals(1, rig.session.worldTasks.size());
+        rig.session.worldTasks.remove(0).run();
+        rig.channel.runPendingTasks();
+
+        assertEquals(0, rig.state.offset(), "offset must reset on dimension change");
+        assertFalse(rig.state.window().needed(), "new dimension should be passthrough");
+        assertEquals(-64, rig.session.chunkMinY, "passthrough dimension must restore real minY");
+        assertEquals(384, rig.session.chunkHeight, "passthrough dimension must restore real height");
+    }
+
+    @Test
     void delayedTeleportAcknowledgementUsesTheFrameOfTheOriginalTeleport() {
         Rig rig = new Rig(windowNeeded());
         var teleport = new ClientboundPlayerPositionPacket(17, Vector3d.from(0, 200, 0), Vector3d.ZERO,
