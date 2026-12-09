@@ -114,7 +114,7 @@ jobs:
           result=$?
           cat "$RUNNER_TEMP/integration-output.log"
           if [ "$result" -eq 0 ]; then
-            grep -E 'server: .*([Nn]ullscape|height window|Teleported)|client: TEST_CLIENT|PROBE COMPLETE' "$RUNNER_TEMP/integration-output.log" | while IFS= read -r line; do
+            grep -E 'server: .*([Nn]ullscape|height window|Teleported)|client: (TEST_CLIENT|PACKET move_player)|PROBE COMPLETE' "$RUNNER_TEMP/integration-output.log" | while IFS= read -r line; do
               printf '::notice::%s\n' "$(printf '%s' "$line" | tr -d '\r' | cut -c1-500 | sed 's/%/%25/g')"
             done
           fi

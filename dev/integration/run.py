@@ -88,7 +88,7 @@ try:
         server.command(f'execute in minecraft:the_end run tp HauteurBot 0 {y} 0')
         server.wait(lambda line: 'Teleported HauteurBot to' in line, 45, server_cursor)
         client.wait(lambda line: 'PACKET move_player' in line, 45, cursor)
-        if y == 350:
+        if y in (350, 120):
             server.wait(lambda line: '[Hauteur]' in line and 'height window' in line, 45, server_cursor)
             client.wait(lambda line: 'PACKET level_chunk' in line, 45, cursor)
         time.sleep(3)
