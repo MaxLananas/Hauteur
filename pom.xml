@@ -59,6 +59,8 @@
         -->
         <geyser.version>2.12.2-SNAPSHOT</geyser.version>
         <junit.version>6.1.3</junit.version>
+        <!-- Align Netty modules; mixed 4.1/4.2 modules fail at runtime. -->
+        <netty.version>4.2.20.Final</netty.version>
     </properties>
 
     <repositories>
@@ -67,6 +69,18 @@
             <url>https://repo.opencollab.dev/main/</url>
         </repository>
     </repositories>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>io.netty</groupId>
+                <artifactId>netty-bom</artifactId>
+                <version>${netty.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 
     <dependencies>
         <!--
