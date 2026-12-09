@@ -48,6 +48,9 @@ public final class HauteurCore implements PipelineSettings {
     /** Saved reflection handle for the bootstrap field we replaced, for clean restore. */
     private volatile Field worldManagerField;
     private volatile WorldManager originalWorldManager;
+    /** Bootstrap-proxy mode (used when the concrete world-manager field type is not assignable to our wrapper). */
+    private volatile Object originalBootstrap;
+    private volatile Object bootstrapProxy;
     /** Periodic sweep of closed sessions; cancelled by {@link #stop()} so no task outlives the extension. */
     private volatile ScheduledFuture<?> sweeper;
     /** Conditional retry for the world-manager wrapper when the bootstrap publishes it after post-init (Spigot). */
@@ -425,6 +428,12 @@ public final class HauteurCore implements PipelineSettings {
      * after the post-initialize event this extension listens to. A {@code null} field is therefore "not ready
      * yet", not an incompatibility: we retry on the next session and on a short conditional check until the
      * bootstrap publishes a manager or the extension stops.</p>
+     *
+     * <p>Two install modes are used: direct field replacement when the slot type accepts our
+     * {@link ShiftedWorldManager}, and a bootstrap {@link java.lang.reflect.Proxy} that intercepts
+     * {@code getWorldManager()} when the slot is typed as a concrete platform subclass (e.g.
+     * Geyser-Spigot's {@code GeyserSpigotWorldManager}). The proxy mode keeps core reads shifted
+     * through {@code GeyserImpl.worldManager()} without requiring a subclass of the platform type.</p>
      */
     private synchronized void installShiftedWorldManager() {
         try {
@@ -435,17 +444,29 @@ public final class HauteurCore implements PipelineSettings {
                 scheduleWorldManagerInstallRetry("bootstrap not ready yet");
                 return;
             }
+
+            // Proxy mode already active: the proxy's getWorldManager() returns our wrapper.
+            if (bootstrapProxy != null && originalBootstrap != null && bootstrap == bootstrapProxy) {
+                worldManagerShifted = true;
+                worldManagerInstallDeferred = false;
+                cancelWorldManagerInstallRetry();
+                return;
+            }
+
             WorldManagerSlot slot = inspectWorldManagerSlot(bootstrap);
             switch (slot.state) {
                 case ALREADY_WRAPPED -> {
                     ShiftedWorldManager shifted = (ShiftedWorldManager) slot.current;
+                    clearBootstrapProxyState(geyser);
                     this.worldManagerField = slot.field;
                     this.originalWorldManager = shifted.delegate();
                     worldManagerShifted = true;
+                    worldManagerInstallDeferred = false;
                     cancelWorldManagerInstallRetry();
                     return;
                 }
                 case NOT_READY -> {
+                    clearBootstrapProxyState(geyser);
                     worldManagerShifted = false;
                     scheduleWorldManagerInstallRetry("world manager not published yet");
                     return;
@@ -462,14 +483,29 @@ public final class HauteurCore implements PipelineSettings {
                         scheduleWorldManagerInstallRetry("world manager changed while installing");
                         return;
                     }
-                    slot.field.set(bootstrap,
-                        new ShiftedWorldManager(slot.current, this::currentOffset, ShiftedWorldManager.readsRealWorld(slot.current)));
-                    this.worldManagerField = slot.field;
-                    this.originalWorldManager = slot.current;
+                    ShiftedWorldManager wrapper = new ShiftedWorldManager(slot.current, this::currentOffset,
+                        ShiftedWorldManager.readsRealWorld(slot.current));
+                    if (slot.field.getType().isAssignableFrom(ShiftedWorldManager.class)) {
+                        try {
+                            clearBootstrapProxyState(geyser);
+                            slot.field.set(bootstrap, wrapper);
+                            this.worldManagerField = slot.field;
+                            this.originalWorldManager = slot.current;
+                            this.bootstrapProxy = null;
+                            this.originalBootstrap = null;
+                            extension.logger().info("[Hauteur] world manager wrapped: session-aware direct reads now follow the window");
+                        } catch (Throwable fieldSetFail) {
+                            // Fall back to bootstrap proxy (unexpected concrete-type/module issue).
+                            installBootstrapWorldManagerProxy(geyser, bootstrap, wrapper);
+                            extension.logger().info("[Hauteur] world manager wrapped (bootstrap proxy fallback): session-aware direct reads now follow the window");
+                        }
+                    } else {
+                        installBootstrapWorldManagerProxy(geyser, bootstrap, wrapper);
+                        extension.logger().info("[Hauteur] world manager wrapped (bootstrap proxy): session-aware direct reads now follow the window");
+                    }
                     worldManagerShifted = true;
                     worldManagerInstallDeferred = false;
                     cancelWorldManagerInstallRetry();
-                    extension.logger().info("[Hauteur] world manager wrapped: session-aware direct reads now follow the window");
                 }
             }
         } catch (Throwable t) {
@@ -540,6 +576,26 @@ public final class HauteurCore implements PipelineSettings {
      * are skipped: we do not fight immutability that Geyser relies on elsewhere.
      */
     private void unwrapWorldManager() {
+        // Proxy mode: restore the original bootstrap on GeyserImpl.
+        Object proxy = this.bootstrapProxy;
+        Object originalBoot = this.originalBootstrap;
+        if (proxy != null && originalBoot != null) {
+            try {
+                GeyserImpl geyser = GeyserImpl.getInstance();
+                if (geyser != null && geyser.getBootstrap() == proxy) {
+                    setFinalField(geyser, "bootstrap", originalBoot);
+                }
+            } catch (Throwable t) {
+                extension.logger().warning("[Hauteur] could not restore the proxied bootstrap: " + t);
+            }
+            this.bootstrapProxy = null;
+            this.originalBootstrap = null;
+            this.originalWorldManager = null;
+            this.worldManagerField = null;
+            worldManagerShifted = false;
+            return;
+        }
+
         Field field = worldManagerField;
         WorldManager original = originalWorldManager;
         if (field == null || original == null) {
@@ -556,6 +612,120 @@ public final class HauteurCore implements PipelineSettings {
             extension.logger().warning("[Hauteur] could not restore the platform world manager: " + t);
         }
         worldManagerShifted = false;
+    }
+
+    /**
+     * Installs a bootstrap proxy that returns {@code wrapper} from {@code getWorldManager()}. Used when the
+     * platform's concrete world-manager field cannot accept a {@link ShiftedWorldManager} instance because it is
+     * typed as a platform-specific subclass (e.g. Geyser-Spigot's {@code GeyserSpigotWorldManager}).
+     */
+    private void installBootstrapWorldManagerProxy(GeyserImpl geyser, Object bootstrap, ShiftedWorldManager wrapper)
+        throws ReflectiveOperationException {
+        if (bootstrapProxy != null && originalBootstrap != null && geyser.getBootstrap() == bootstrapProxy) {
+            return; // already installed
+        }
+        Class<?>[] interfaces = allInterfaces(bootstrap.getClass());
+        Object proxy = java.lang.reflect.Proxy.newProxyInstance(
+            bootstrap.getClass().getClassLoader(),
+            interfaces,
+            (proxyObj, method, args) -> {
+                if (method.getName().equals("getWorldManager") && (args == null || args.length == 0)) {
+                    return wrapper;
+                }
+                if (method.getDeclaringClass() == Object.class) {
+                    return switch (method.getName()) {
+                        case "equals" -> proxyObj == args[0];
+                        case "hashCode" -> System.identityHashCode(proxyObj);
+                        case "toString" -> "HauteurBootstrapProxy(" + bootstrap + ")";
+                        default -> method.invoke(bootstrap, args);
+                    };
+                }
+                try {
+                    return method.invoke(bootstrap, args);
+                } catch (java.lang.reflect.InvocationTargetException e) {
+                    throw e.getCause() != null ? e.getCause() : e;
+                }
+            });
+        setFinalField(geyser, "bootstrap", proxy);
+        this.originalBootstrap = bootstrap;
+        this.bootstrapProxy = proxy;
+        this.originalWorldManager = wrapper.delegate();
+        this.worldManagerField = null;
+    }
+
+    private static Class<?>[] allInterfaces(Class<?> type) {
+        java.util.LinkedHashSet<Class<?>> out = new java.util.LinkedHashSet<>();
+        for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
+            for (Class<?> itf : c.getInterfaces()) {
+                collectInterfaces(itf, out);
+            }
+        }
+        // Ensure the GeyserBootstrap interface is present even if class hierarchy is unusual.
+        try {
+            collectInterfaces(Class.forName("org.geysermc.geyser.GeyserBootstrap"), out);
+        } catch (Throwable ignored) {
+            // not on classpath in unit tests; not fatal
+        }
+        return out.toArray(new Class<?>[0]);
+    }
+
+    private static void collectInterfaces(Class<?> itf, java.util.Set<Class<?>> out) {
+        if (itf == null || !out.add(itf)) {
+            return;
+        }
+        for (Class<?> parent : itf.getInterfaces()) {
+            collectInterfaces(parent, out);
+        }
+    }
+
+    private static void setFinalField(Object target, String fieldName, Object value) throws ReflectiveOperationException {
+        Field f = findDeclaredField(target.getClass(), fieldName);
+        f.setAccessible(true);
+        try {
+            Field theUnsafe = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe");
+            theUnsafe.setAccessible(true);
+            Object unsafe = theUnsafe.get(null);
+            long offset = (long) unsafe.getClass().getMethod("objectFieldOffset", Field.class).invoke(unsafe, f);
+            unsafe.getClass().getMethod("putObject", Object.class, long.class, Object.class)
+                .invoke(unsafe, target, offset, value);
+        } catch (Throwable unsafeFail) {
+            try {
+                f.set(target, value);
+            } catch (Throwable reflectionFail) {
+                reflectionFail.addSuppressed(unsafeFail);
+                if (reflectionFail instanceof ReflectiveOperationException re) {
+                    throw re;
+                }
+                throw new ReflectiveOperationException("cannot set field " + fieldName + " on " + target.getClass().getName(), reflectionFail);
+            }
+        }
+    }
+
+    private static Field findDeclaredField(Class<?> type, String name) throws NoSuchFieldException {
+        for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
+            try {
+                return c.getDeclaredField(name);
+            } catch (NoSuchFieldException ignored) {
+                // keep walking
+            }
+        }
+        throw new NoSuchFieldException(name + " on " + type.getName());
+    }
+
+    private void clearBootstrapProxyState(GeyserImpl geyser) {
+        Object proxy = this.bootstrapProxy;
+        Object originalBoot = this.originalBootstrap;
+        this.bootstrapProxy = null;
+        this.originalBootstrap = null;
+        if (proxy != null && originalBoot != null && geyser != null) {
+            try {
+                if (geyser.getBootstrap() == proxy) {
+                    setFinalField(geyser, "bootstrap", originalBoot);
+                }
+            } catch (Throwable t) {
+                extension.logger().warning("[Hauteur] could not clear stale bootstrap proxy: " + t);
+            }
+        }
     }
 
     private static Field findWorldManagerField(Class<?> type) {

@@ -7,6 +7,7 @@ import org.geysermc.mcprotocollib.protocol.data.game.entity.player.GameMode;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -126,6 +127,22 @@ class HauteurCoreWorldManagerInstallTest {
         HauteurCore.WorldManagerSlot after = HauteurCore.inspectWorldManagerSlot(bootstrap);
         assertEquals(HauteurCore.WorldManagerSlotState.READY, after.state);
         assertSame(published, after.current);
+    }
+
+    @Test
+    void concreteTypedPublishedManagerNeedsProxyInstallMode() throws Exception {
+        // Regression: Geyser-Spigot publishes a GeyserSpigotWorldManager into a field typed as that concrete
+        // class. Hauteur cannot assign a ShiftedWorldManager (which extends WorldManager, not the concrete
+        // subclass) to that field, so the install must use bootstrap-proxy mode instead of direct field set.
+        BootstrapWithConcreteTypedField bootstrap = new BootstrapWithConcreteTypedField();
+        DummyWorldManager published = new DummyWorldManager();
+        bootstrap.geyserWorldManager = published;
+
+        HauteurCore.WorldManagerSlot slot = HauteurCore.inspectWorldManagerSlot(bootstrap);
+        assertEquals(HauteurCore.WorldManagerSlotState.READY, slot.state);
+        assertSame(published, slot.current);
+        assertFalse(slot.field.getType().isAssignableFrom(ShiftedWorldManager.class),
+            "concrete platform field must not accept a ShiftedWorldManager; proxy mode is required");
     }
 
     @Test
