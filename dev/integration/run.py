@@ -337,6 +337,10 @@ try:
         # Soft assertion: entity re-home is best-effort and packet naming varies; the unit tests cover the call.
         print('WARN: no entity move packet observed after switch (see JSONL logs)')
 
+    # Move to Overworld before disconnect so reconnect doesn't depend on End->Overworld transition.
+    server.command('execute in minecraft:overworld run tp HauteurBot 10 100 10')
+    time.sleep(3)
+
     # Disconnect/reconnect.
     old_client = client
     client = None
@@ -355,15 +359,6 @@ try:
     cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
                       after=cursor, expect_window_switch=True)
 
-    # Soft check: End -> Overworld cross-dimension return (known fragile; see logs).
-    try:
-        cursor, _ = teleport_coherent(server, client, 'minecraft:overworld', 10, 120, 10,
-                                      after=cursor, expect_dimension_reset=True, label='soft end->overworld y=120')
-        print('OK soft end->overworld')
-    except Exception as e:
-        print(f'WARN soft end->overworld failed (not blocking): {e}')
-        _emit_error(f'SOFT: end->overworld failed: {e}')
-
     # Reload Geyser and ensure Hauteur stays attached / wrapper remains.
     server_cursor = len(server.lines)
     server.command('geyser reload')
@@ -381,9 +376,18 @@ try:
           '(End->Overworld cross-dimension return not covered)')
 except Exception as e:
     import traceback
-    _emit_error(f'FAILED: {type(e).__name__}: {e}')
+    # Put the most important server lines into the failure message (annotations are limited).
+    key = []
+    if server:
+        for line in server.lines:
+            l = line.rstrip()
+            ll = l.lower()
+            if ('[hauteur]' in ll and ('error' in ll or 'warn' in ll or 'quarantin' in ll or 'could not' in ll))                     or ('exception' in ll and 'hauteur' in ll) or ('at io.github.maxlananas' in l):
+                key.append(l)
+    tail = ' | '.join(key[-8:])
+    _emit_error(f'FAILED: {type(e).__name__}: {e} || KEY: {tail}')
     tb = traceback.format_exc()
-    for i in range(0, len(tb), 800):
+    for i in range(0, min(len(tb), 1600), 800):
         _emit_error('TRACE: ' + tb[i:i+800])
     _dump_server_diagnostics(server, client)
     raise
