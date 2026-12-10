@@ -431,10 +431,13 @@ public final class HauteurHandler extends ChannelDuplexHandler {
                 || packet instanceof ClientboundTeleportEntityPacket
                 || packet instanceof ClientboundEntityPositionSyncPacket)) {
             HauteurSession.WindowConfig w = state.window();
+            String player = session.hasPlayerEntity() ? (session.playerPosition().getX() + "," + session.playerPosition().getY() + "," + session.playerPosition().getZ()) : "na";
             logger.info("[Hauteur] pos " + shortName(packet) + " y=" + rawY + " relY=" + relativeY
                 + " offset=" + state.offset()
                 + " window=" + (w == null ? "null" : (w.needed() ? "needed" : "passthrough"))
-                + " applies=" + appliesToPlayer());
+                + " applies=" + appliesToPlayer()
+                + " spawned=" + session.isSpawned()
+                + " player=" + player);
         }
         if (appliesToPlayer()) {
             double realY = relativeY ? state.lastSeenRealY() + rawY : rawY;
