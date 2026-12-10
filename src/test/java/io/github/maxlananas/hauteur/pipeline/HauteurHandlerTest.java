@@ -318,8 +318,9 @@ class HauteurHandlerTest {
         rig.session.deferWorldSetup = true;
         rig.channel.writeInbound(new ClientboundRespawnPacket(null, false, false));
         rig.window = windowNotNeeded(); // vanilla overworld: [-64,320) inside [-64,320)
-        assertEquals(1, rig.session.worldTasks.size());
-        rig.session.worldTasks.remove(0).run();
+        while (!rig.session.worldTasks.isEmpty()) {
+            rig.session.worldTasks.remove(0).run();
+        }
         rig.channel.runPendingTasks();
 
         assertEquals(0, rig.state.offset(), "offset must reset on dimension change");

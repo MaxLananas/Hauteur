@@ -305,6 +305,16 @@ public final class HauteurHandler extends ChannelDuplexHandler {
                     // fall through to release/fail below
                 }
             }
+            // Confirm once after the first successful read: on cross-dimension respawns Geyser may
+            // update the session dimension slightly after the respawn packet is forwarded.
+            if (dimensionReady && !dimensionStale && attempt == 0) {
+                try {
+                    scheduleWorldBarrierSetup(ctx, packet, generation, attempt + 1);
+                    return;
+                } catch (Throwable t) {
+                    // fall through to release with the data we have
+                }
+            }
             try {
                 ctx.executor().execute(() -> {
                     if (!state.attached() || !ctx.channel().isActive()) {
@@ -336,8 +346,13 @@ public final class HauteurHandler extends ChannelDuplexHandler {
                             }
                         }
                     }
-                    if (queued > 0 && core.config().logSwitches) {
-                        logger.info("[Hauteur] dimension barrier released (" + shortName(packet) + ", queued=" + queued + ")");
+                    if (core.config().logSwitches) {
+                        HauteurSession.WindowConfig w = state.window();
+                        String dim = (w == null) ? "null" : (w.needed()
+                            ? ("windowed java=" + w.javaMinY() + ".." + w.javaMaxY() + " client=" + w.clientMinY() + "+" + w.clientHeight())
+                            : ("passthrough java=" + w.javaMinY() + ".." + w.javaMaxY() + " client=" + w.clientMinY() + "+" + w.clientHeight()));
+                        logger.info("[Hauteur] dimension barrier released (" + shortName(packet) + ", queued=" + queued
+                            + ", offset=" + state.offset() + ", " + dim + ")");
                     }
                 });
             } catch (Throwable t) {
