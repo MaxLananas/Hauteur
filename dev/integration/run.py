@@ -205,6 +205,11 @@ def _dump_server_diagnostics(server, client=None):
         for i in range(0, min(len(priority), 16), 4):
             chunk = ' || '.join(priority[i:i+4])
             _emit_error('SRV-ERR: ' + chunk)
+        gpos = [l.rstrip() for l in server.lines
+                if 'spawned player at' in l.lower() or ('teleport (' in l.lower() and 'from ' in l.lower())]
+        for i in range(0, min(len(gpos[-12:]), 12), 3):
+            chunk = ' || '.join(gpos[-12:][i:i+3])
+            _emit_error('GEYSER-POS: ' + chunk)
 
 ITEST_MODE = os.environ.get('ITEST_MODE', 'full')  # full | no_hauteur | no_window_switch
 NO_HAUTEUR = ITEST_MODE == 'no_hauteur'
@@ -311,10 +316,13 @@ try:
             pos_cursor = len(server.lines)
             try:
                 server.command('data get entity HauteurBot Pos')
-                server.wait(lambda line: 'HauteurBot has the following entity data' in line or 'No entity was found' in line, 10, pos_cursor,
-                            label=f'server position query for {target_name}')
+                try:
+                    server.wait(lambda line: 'HauteurBot has the following entity data' in line or 'No entity was found' in line, 10, pos_cursor,
+                                label=f'server position query for {target_name}')
+                except Exception:
+                    pass
                 for line in server.lines[pos_cursor:]:
-                    m = re.search(r'\[(-?[0-9.]+)d?, (-?[0-9.]+)d?, (-?[0-9.]+)d?\]', line)
+                    m = re.search(r'\[(-?[0-9.]+)d?,\s*(-?[0-9.]+)d?,\s*(-?[0-9.]+)d?\]', line)
                     if m:
                         server_pos = (float(m.group(1)), float(m.group(2)), float(m.group(3)))
                         break
@@ -325,8 +333,16 @@ try:
                 pkt = parse_move_player(line)
                 if pkt:
                     last.append(f"y={pkt['y']:.2f} x={pkt['x']:.2f} z={pkt['z']:.2f} m={pkt.get('mode')} dy={pkt['y']-(y+PLAYER_EYE):.2f}")
+            # Geyser debug position traces (if debug-mode is on) are critical for X/Z attribution.
+            geyser_pos = []
+            for line in server.lines:
+                ll = line.lower()
+                if 'spawned player at' in ll or ('teleport (' in ll and 'from ' in ll) or 'to vector3f' in ll:
+                    geyser_pos.append(line.rstrip()[-300:])
+            geyser_pos = geyser_pos[-6:]
             server_pos_s = f' serverPos={server_pos[0]:.2f},{server_pos[1]:.2f},{server_pos[2]:.2f}' if server_pos else ' serverPos=?'
-            raise RuntimeError(f'No coherent client teleport for {target_name}; want x={x+0.5:.1f} z={z+0.5:.1f} realY={y}; moves={last[-8:]}{server_pos_s}')
+            geyser_pos_s = (' geyserPos=' + ' | '.join(geyser_pos)) if geyser_pos else ''
+            raise RuntimeError(f'No coherent client teleport for {target_name}; want x={x+0.5:.1f} z={z+0.5:.1f} realY={y}; moves={last[-8:]}{server_pos_s}{geyser_pos_s}')
         if expect_window_switch:
             server.wait(lambda line: '[Hauteur]' in line and 'height window' in line, 45, server_cursor,
                         label=f'window switch at y={y}')
