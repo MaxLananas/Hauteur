@@ -267,9 +267,32 @@ public final class HauteurHandler extends ChannelDuplexHandler {
     private void forwardWorldPacket(ChannelHandlerContext ctx, MinecraftPacket packet) {
         worldBarrier = true;
         ctx.fireChannelRead(packet);
+        String targetWorld = "";
+        if (core.config().logSwitches || packet instanceof ClientboundRespawnPacket || packet instanceof ClientboundLoginPacket) {
+            String targetDim = "";
+            try {
+                if (packet instanceof ClientboundRespawnPacket respawn) {
+                    targetDim = String.valueOf(respawn.getCommonPlayerSpawnInfo().getDimension());
+                    targetWorld = String.valueOf(respawn.getCommonPlayerSpawnInfo().getWorldName());
+                } else if (packet instanceof ClientboundLoginPacket login) {
+                    targetDim = String.valueOf(login.getCommonPlayerSpawnInfo().getDimension());
+                    targetWorld = String.valueOf(login.getCommonPlayerSpawnInfo().getWorldName());
+                }
+            } catch (Throwable ignored) {
+                // diagnostic only
+            }
+            if (core.config().logSwitches) {
+                logger.info("[Hauteur] dimension barrier set (" + shortName(packet)
+                    + (targetDim.isEmpty() ? "" : ", target=" + targetDim)
+                    + (targetWorld.isEmpty() ? "" : ", world=" + targetWorld)
+                    + ", offset=" + state.offset()
+                    + ", sessionDim=" + session.dimensionName()
+                    + ", sessionWorld=" + session.worldName() + ")");
+            }
+        }
         long generation = state.worldGeneration();
         try {
-            scheduleWorldBarrierSetup(ctx, packet, generation, 0);
+            scheduleWorldBarrierSetup(ctx, packet, generation, 0, targetWorld);
         } catch (Throwable t) {
             logger.error("[Hauteur] could not schedule dimension setup", t);
             releasePendingWorldPackets();
@@ -277,7 +300,7 @@ public final class HauteurHandler extends ChannelDuplexHandler {
         }
     }
 
-    private void scheduleWorldBarrierSetup(ChannelHandlerContext ctx, MinecraftPacket packet, long generation, int attempt) {
+    private void scheduleWorldBarrierSetup(ChannelHandlerContext ctx, MinecraftPacket packet, long generation, int attempt, String targetWorld) {
         session.afterWorldPacket(() -> {
             boolean ready = false;
             boolean stale = false;
@@ -299,7 +322,7 @@ public final class HauteurHandler extends ChannelDuplexHandler {
             if (!dimensionReady && !dimensionStale && attempt < 20) {
                 // Dimension bounds may not be visible yet (race with Geyser's respawn handling). Retry briefly.
                 try {
-                    scheduleWorldBarrierSetup(ctx, packet, generation, attempt + 1);
+                    scheduleWorldBarrierSetup(ctx, packet, generation, attempt + 1, targetWorld);
                     return;
                 } catch (Throwable t) {
                     // fall through to release/fail below
@@ -309,7 +332,7 @@ public final class HauteurHandler extends ChannelDuplexHandler {
             // update the session dimension slightly after the respawn packet is forwarded.
             if (dimensionReady && !dimensionStale && attempt == 0) {
                 try {
-                    scheduleWorldBarrierSetup(ctx, packet, generation, attempt + 1);
+                    scheduleWorldBarrierSetup(ctx, packet, generation, attempt + 1, targetWorld);
                     return;
                 } catch (Throwable t) {
                     // fall through to release with the data we have
@@ -352,7 +375,10 @@ public final class HauteurHandler extends ChannelDuplexHandler {
                             ? ("windowed java=" + w.javaMinY() + ".." + w.javaMaxY() + " client=" + w.clientMinY() + "+" + w.clientHeight())
                             : ("passthrough java=" + w.javaMinY() + ".." + w.javaMaxY() + " client=" + w.clientMinY() + "+" + w.clientHeight()));
                         logger.info("[Hauteur] dimension barrier released (" + shortName(packet) + ", queued=" + queued
-                            + ", offset=" + state.offset() + ", " + dim + ")");
+                            + ", offset=" + state.offset() + ", " + dim
+                            + ", sessionDim=" + session.dimensionName()
+                            + ", sessionWorld=" + session.worldName()
+                            + (targetWorld.isEmpty() ? "" : ", targetWorld=" + targetWorld) + ")");
                     }
                 });
             } catch (Throwable t) {

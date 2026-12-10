@@ -267,6 +267,11 @@ class HauteurHandlerTest {
         assertEquals(1, rig.session.worldTasks.size());
         rig.session.worldTasks.remove(0).run();
         rig.channel.runPendingTasks();
+        // First successful read is confirmed once more before release (guards against late dimension updates).
+        assertEquals(1, rig.manager.received.size(), "chunk must stay queued until the dimension setup is confirmed");
+        assertEquals(1, rig.session.worldTasks.size(), "confirmation pass must be scheduled");
+        rig.session.worldTasks.remove(0).run();
+        rig.channel.runPendingTasks();
         assertEquals(128, rig.session.chunkHeight);
         assertEquals(2, rig.manager.received.size());
         var forwarded = (ClientboundLevelChunkWithLightPacket) rig.manager.received.get(1);

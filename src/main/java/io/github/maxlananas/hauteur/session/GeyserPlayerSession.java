@@ -68,6 +68,26 @@ public final class GeyserPlayerSession implements PlayerSession {
     }
 
     @Override
+    public String dimensionName() {
+        try {
+            Object dim = session.getDimensionType();
+            return dim == null ? "" : String.valueOf(dim);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    @Override
+    public String worldName() {
+        try {
+            Object name = session.getWorldName();
+            return name == null ? "" : String.valueOf(name);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    @Override
     public int blockAt(int x, int y, int z) {
         // The argument is a client-frame Y. The shifted world manager maps it to where Geyser reads the block: the real
         // world (offset added) or the window-space chunk cache (passed through). The caller never adds the offset.

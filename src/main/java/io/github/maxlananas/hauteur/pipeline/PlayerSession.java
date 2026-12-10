@@ -39,4 +39,10 @@ public interface PlayerSession {
      * client's position. {@code fromOffset} and {@code toOffset} are the old and new window offsets.
      */
     default void rehomeEntities(int fromOffset, int toOffset) { }
+
+    /** Best-effort current dimension identifier for diagnostics. */
+    default String dimensionName() { return ""; }
+
+    /** Best-effort current world name for diagnostics/barrier readiness checks. */
+    default String worldName() { return ""; }
 }
