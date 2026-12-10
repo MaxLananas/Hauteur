@@ -137,6 +137,9 @@ public final class InboundYTransforms {
         }
         if (packet instanceof ClientboundSetDefaultSpawnPositionPacket p) {
             GlobalPos gp = p.getGlobalPos();
+            if (gp == null || gp.getPosition() == null) {
+                return packet;
+            }
             return p.withGlobalPos(new GlobalPos(gp.getDimension(), shift(gp.getPosition(), offset)));
         }
         if (packet instanceof ClientboundDamageEventPacket p) {

@@ -80,32 +80,46 @@ public final class GeyserPlayerSession implements PlayerSession {
         if (delta == 0) {
             return;
         }
-        Entity player = session.getPlayerEntity();
-        java.util.Collection<Entity> entities = session.getEntityCache().getEntitiesUnsafe().values();
-        for (Entity entity : entities) {
-            if (entity == null || entity == player || !entity.isValid()) {
-                continue;
+        try {
+            Entity player = session.getPlayerEntity();
+            java.util.Collection<Entity> values = session.getEntityCache().getEntitiesUnsafe().values();
+            // Copy: entity cache is not owned by this handler and may be mutated during iteration.
+            java.util.List<Entity> entities = new java.util.ArrayList<>(values);
+            for (Entity entity : entities) {
+                try {
+                    if (entity == null || entity == player) {
+                        continue;
+                    }
+                    if (!entity.isValid()) {
+                        continue;
+                    }
+                    Vector3f pos = entity.position();
+                    if (pos == null) {
+                        continue;
+                    }
+                    // Item frames and paintings are hanging entities backed by Bedrock block-entity / painting packets
+                    // and keep internal caches keyed by block position. Re-homing them safely requires version-specific
+                    // cache surgery (or a Geyser-side respawn API); a naive moveAbsolute would desync those caches.
+                    // They remain a documented limitation.
+                    if (entity instanceof ItemFrameEntity || entity instanceof PaintingEntity) {
+                        continue;
+                    }
+                    Vector3f shifted = Vector3f.from(pos.getX(), pos.getY() + delta, pos.getZ());
+                    entity.moveAbsolute(shifted, entity.getYaw(), entity.getPitch(), entity.getHeadYaw(),
+                        entity.isOnGround(), true);
+                } catch (Throwable t) {
+                    session.getGeyser().getLogger().debug("[Hauteur] could not re-home entity "
+                        + (entity == null ? "<null>" : entity.javaId()) + ": " + t);
+                }
             }
-            Vector3f pos = entity.position();
-            if (pos == null) {
-                continue;
-            }
-            // Item frames and paintings are hanging entities backed by Bedrock block-entity / painting packets
-            // and keep internal caches keyed by block position. Re-homing them safely requires version-specific
-            // cache surgery (or a Geyser-side respawn API); a naive moveAbsolute would desync those caches.
-            // They remain a documented limitation.
-            if (entity instanceof ItemFrameEntity || entity instanceof PaintingEntity) {
-                continue;
-            }
-            try {
-                Vector3f shifted = Vector3f.from(pos.getX(), pos.getY() + delta, pos.getZ());
-                entity.moveAbsolute(shifted, entity.getYaw(), entity.getPitch(), entity.getHeadYaw(),
-                    entity.isOnGround(), true);
-            } catch (Throwable t) {
-                session.getGeyser().getLogger().debug("[Hauteur] could not re-home entity " + entity.javaId() + ": " + t);
-            }
+        } catch (Throwable t) {
+            session.getGeyser().getLogger().warning("[Hauteur] could not re-home tracked entities after window switch", t);
         }
-        rehomeWaypoints(delta);
+        try {
+            rehomeWaypoints(delta);
+        } catch (Throwable t) {
+            session.getGeyser().getLogger().debug("[Hauteur] could not re-home waypoints after window switch: " + t);
+        }
     }
 
     /**

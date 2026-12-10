@@ -282,9 +282,12 @@ class HauteurHandlerTest {
         rig.channel.writeInbound(new ClientboundRespawnPacket(null, false, false));
         rig.channel.writeInbound(chunk(2, 3));
         rig.window = null;
-        rig.session.worldTasks.remove(0).run();
+        // Dimension never becomes available: drain the bounded retry attempts, then the handler must close.
+        for (int i = 0; i < 30 && !rig.session.worldTasks.isEmpty(); i++) {
+            rig.session.worldTasks.remove(0).run();
+        }
         rig.channel.runPendingTasks();
-        assertFalse(rig.channel.isActive());
+        assertFalse(rig.channel.isActive(), "session must close rather than forward untranslated queued packets");
         assertEquals(1, rig.manager.received.size(), "queued chunk must not reach Geyser unshifted");
     }
 
@@ -339,6 +342,61 @@ class HauteurHandlerTest {
         var ack = (ServerboundAcceptTeleportationPacket) rig.channel.readOutbound();
         assertEquals(200, ack.getY(), 0.0);
         assertEquals(17, ack.getId());
+    }
+
+    @Test
+    void delayedTeleportAckAfterDimensionChangeUsesOriginalFrame() {
+        Rig rig = new Rig(windowNeeded());
+        var teleport = new ClientboundPlayerPositionPacket(17, Vector3d.from(0, 200, 0), Vector3d.ZERO,
+            0f, 0f, List.of());
+        rig.channel.writeInbound(teleport);
+        var forwarded = (ClientboundPlayerPositionPacket) rig.channel.readInbound();
+        assertEquals(136, forwarded.getPosition().getY(), 0.0);
+        assertEquals(64, rig.state.offset());
+
+        // Dimension change resets offset to 0 but must NOT discard the pending teleport frame.
+        rig.session.deferWorldSetup = true;
+        rig.channel.writeInbound(new ClientboundRespawnPacket(null, false, false));
+        while (!rig.session.worldTasks.isEmpty()) {
+            rig.session.worldTasks.remove(0).run();
+        }
+        rig.channel.runPendingTasks();
+        assertEquals(0, rig.state.offset(), "dimension change resets offset");
+
+        rig.channel.writeOutbound(new ServerboundAcceptTeleportationPacket(17, 0, 136, 0, 0, 0));
+        var ack = (ServerboundAcceptTeleportationPacket) rig.channel.readOutbound();
+        assertEquals(200, ack.getY(), 0.0, "delayed ack must use the original frame, not post-respawn offset 0");
+    }
+
+    @Test
+    void teleportAckWithoutRememberedFrameFallsBackToCurrentOffset() {
+        Rig rig = new Rig(windowNeeded());
+        rig.state.setOffset(64);
+        rig.channel.writeOutbound(new ServerboundAcceptTeleportationPacket(99, 0, 136, 0, 0, 0));
+        var ack = (ServerboundAcceptTeleportationPacket) rig.channel.readOutbound();
+        assertEquals(200, ack.getY(), 0.0, "unknown id falls back to current offset");
+    }
+
+    @Test
+    void teleportFrameIsConsumedAfterAcknowledgement() {
+        Rig rig = new Rig(windowNeeded());
+        var teleport = new ClientboundPlayerPositionPacket(17, Vector3d.from(0, 200, 0), Vector3d.ZERO,
+            0f, 0f, List.of());
+        rig.channel.writeInbound(teleport);
+        rig.channel.readInbound(); // drain
+        rig.channel.writeOutbound(new ServerboundAcceptTeleportationPacket(17, 0, 136, 0, 0, 0));
+        ServerboundAcceptTeleportationPacket ack = (ServerboundAcceptTeleportationPacket) rig.channel.readOutbound();
+        assertEquals(200, ack.getY(), 0.0);
+
+        // Same id again: frame was consumed, so fallback to current offset (64).
+        rig.channel.writeOutbound(new ServerboundAcceptTeleportationPacket(17, 0, 136, 0, 0, 0));
+        ack = (ServerboundAcceptTeleportationPacket) rig.channel.readOutbound();
+        assertEquals(200, ack.getY(), 0.0, "second ack uses current offset after frame consumed");
+        // Now change offset to prove it really used current offset, not a stale frame.
+        rig.state.setOffset(0);
+        rig.channel.writeOutbound(new ServerboundAcceptTeleportationPacket(17, 0, 136, 0, 0, 0));
+        ack = (ServerboundAcceptTeleportationPacket) rig.channel.readOutbound();
+        assertEquals(136, ack.getY(), 0.0, "after consumption, only current offset applies");
     }
 
     @Test

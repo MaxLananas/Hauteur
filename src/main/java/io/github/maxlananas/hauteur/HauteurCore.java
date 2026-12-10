@@ -585,15 +585,20 @@ public final class HauteurCore implements PipelineSettings {
                 if (geyser != null && geyser.getBootstrap() == proxy) {
                     setFinalField(geyser, "bootstrap", originalBoot);
                 }
+                // Restored (or proxy was no longer installed) - safe to forget.
+                this.bootstrapProxy = null;
+                this.originalBootstrap = null;
+                this.originalWorldManager = null;
+                this.worldManagerField = null;
+                worldManagerShifted = false;
+                return;
             } catch (Throwable t) {
-                extension.logger().warning("[Hauteur] could not restore the proxied bootstrap: " + t);
+                extension.logger().warning("[Hauteur] could not restore the proxied bootstrap: " + t
+                    + " — wrapper may remain active; restart the server if collisions/block reads look wrong");
+                // Keep state so a future attempt can retry; mark as not shifted so status is honest.
+                worldManagerShifted = false;
+                return;
             }
-            this.bootstrapProxy = null;
-            this.originalBootstrap = null;
-            this.originalWorldManager = null;
-            this.worldManagerField = null;
-            worldManagerShifted = false;
-            return;
         }
 
         Field field = worldManagerField;
@@ -606,12 +611,16 @@ public final class HauteurCore implements PipelineSettings {
             if (bootstrap != null && field.get(bootstrap) instanceof ShiftedWorldManager) {
                 field.set(bootstrap, original);
             }
+            this.worldManagerField = null;
+            this.originalWorldManager = null;
+            worldManagerShifted = false;
         } catch (Throwable t) {
             // A leftover wrapper is not harmless on a reload: the process keeps running. The next enable adopts it
             // (see installShiftedWorldManager), so this is reported rather than fatal.
-            extension.logger().warning("[Hauteur] could not restore the platform world manager: " + t);
+            extension.logger().warning("[Hauteur] could not restore the platform world manager: " + t
+                + " — wrapper may remain active; restart the server if collisions/block reads look wrong");
+            worldManagerShifted = false;
         }
-        worldManagerShifted = false;
     }
 
     /**
@@ -715,17 +724,24 @@ public final class HauteurCore implements PipelineSettings {
     private void clearBootstrapProxyState(GeyserImpl geyser) {
         Object proxy = this.bootstrapProxy;
         Object originalBoot = this.originalBootstrap;
-        this.bootstrapProxy = null;
-        this.originalBootstrap = null;
-        if (proxy != null && originalBoot != null && geyser != null) {
+        if (proxy == null || originalBoot == null) {
+            this.bootstrapProxy = null;
+            this.originalBootstrap = null;
+            return;
+        }
+        if (geyser != null) {
             try {
                 if (geyser.getBootstrap() == proxy) {
                     setFinalField(geyser, "bootstrap", originalBoot);
                 }
             } catch (Throwable t) {
-                extension.logger().warning("[Hauteur] could not clear stale bootstrap proxy: " + t);
+                extension.logger().warning("[Hauteur] could not clear stale bootstrap proxy: " + t
+                    + " — wrapper may remain active");
+                return; // keep state for a future retry
             }
         }
+        this.bootstrapProxy = null;
+        this.originalBootstrap = null;
     }
 
     private static Field findWorldManagerField(Class<?> type) {

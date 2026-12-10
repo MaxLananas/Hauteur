@@ -128,6 +128,7 @@ public final class HauteurHandler extends ChannelDuplexHandler {
         state.setChannel(null);
         resetTransition();
         state.resetChunkCache();
+        state.clearTeleportFrames();
         releasePendingWorldPackets();
     }
 
@@ -268,55 +269,73 @@ public final class HauteurHandler extends ChannelDuplexHandler {
         ctx.fireChannelRead(packet);
         long generation = state.worldGeneration();
         try {
-            session.afterWorldPacket(() -> {
-                boolean ready = false;
-                boolean stale = false;
-                try {
-                    synchronized (freezeLock) {
-                        if (!state.attached() || generation != state.worldGeneration()) {
-                            stale = true;
-                        } else if (state.refreshWindow()) {
-                            configureChunkBounds();
-                            state.setWindowDirty(false);
-                            ready = true;
-                        }
-                    }
-                } catch (Throwable t) {
-                    logger.error("[Hauteur] could not configure the new dimension", t);
-                }
-                final boolean dimensionReady = ready;
-                final boolean dimensionStale = stale;
-                try {
-                    ctx.executor().execute(() -> {
-                        if (!state.attached() || !ctx.channel().isActive()) {
-                            releasePendingWorldPackets();
-                            return;
-                        }
-                        if (dimensionStale || generation != state.worldGeneration()) {
-                            // A newer world transition owns the barrier and its queue.
-                            return;
-                        }
-                        if (!dimensionReady) {
-                            logger.error("[Hauteur] dimension bounds unavailable after login/respawn; closing to avoid corrupting the stream", null);
-                            releasePendingWorldPackets();
-                            ctx.close();
-                            return;
-                        }
-                        worldBarrier = false;
-                        while (!worldBarrier && !pendingWorldPackets.isEmpty()) {
-                            channelRead(ctx, pendingWorldPackets.removeFirst());
-                        }
-                    });
-                } catch (Throwable t) {
-                    logger.error("[Hauteur] could not finish dimension setup", t);
-                    ctx.close();
-                }
-            });
+            scheduleWorldBarrierSetup(ctx, packet, generation, 0);
         } catch (Throwable t) {
             logger.error("[Hauteur] could not schedule dimension setup", t);
             releasePendingWorldPackets();
             ctx.close();
         }
+    }
+
+    private void scheduleWorldBarrierSetup(ChannelHandlerContext ctx, MinecraftPacket packet, long generation, int attempt) {
+        session.afterWorldPacket(() -> {
+            boolean ready = false;
+            boolean stale = false;
+            try {
+                synchronized (freezeLock) {
+                    if (!state.attached() || generation != state.worldGeneration()) {
+                        stale = true;
+                    } else if (state.refreshWindow()) {
+                        configureChunkBounds();
+                        state.setWindowDirty(false);
+                        ready = true;
+                    }
+                }
+            } catch (Throwable t) {
+                logger.error("[Hauteur] could not configure the new dimension", t);
+            }
+            final boolean dimensionReady = ready;
+            final boolean dimensionStale = stale;
+            if (!dimensionReady && !dimensionStale && attempt < 20) {
+                // Dimension bounds may not be visible yet (race with Geyser's respawn handling). Retry briefly.
+                try {
+                    scheduleWorldBarrierSetup(ctx, packet, generation, attempt + 1);
+                    return;
+                } catch (Throwable t) {
+                    // fall through to release/fail below
+                }
+            }
+            try {
+                ctx.executor().execute(() -> {
+                    if (!state.attached() || !ctx.channel().isActive()) {
+                        releasePendingWorldPackets();
+                        return;
+                    }
+                    if (dimensionStale || generation != state.worldGeneration()) {
+                        // A newer world transition owns the barrier and its queue.
+                        return;
+                    }
+                    if (!dimensionReady) {
+                        logger.error("[Hauteur] dimension bounds unavailable after login/respawn; closing to avoid corrupting the stream", null);
+                        releasePendingWorldPackets();
+                        ctx.close();
+                        return;
+                    }
+                    int queued = pendingWorldPackets.size();
+                    worldBarrier = false;
+                    while (!worldBarrier && !pendingWorldPackets.isEmpty()) {
+                        channelRead(ctx, pendingWorldPackets.removeFirst());
+                    }
+                    if (queued > 0 && core.config().logSwitches) {
+                        logger.info("[Hauteur] dimension barrier released (" + shortName(packet) + ", queued=" + queued + ")");
+                    }
+                });
+            } catch (Throwable t) {
+                logger.error("[Hauteur] could not finish dimension setup", t);
+                releasePendingWorldPackets();
+                ctx.close();
+            }
+        });
     }
 
     private void handleChunk(ChannelHandlerContext ctx, ClientboundLevelChunkWithLightPacket chunk) {
@@ -379,14 +398,20 @@ public final class HauteurHandler extends ChannelDuplexHandler {
             ctx.fireChannelRead(packet);
             return;
         }
-        Object translated = InboundYTransforms.apply(packet, offset);
-        if (translated != packet) {
-            state.count(HauteurSession.Stat.IN_TRANSLATED);
-            if (state.watch()) {
-                watch("IN", shortName(packet), "y-" + offset);
+        try {
+            Object translated = InboundYTransforms.apply(packet, offset);
+            if (translated != packet) {
+                state.count(HauteurSession.Stat.IN_TRANSLATED);
+                if (state.watch()) {
+                    watch("IN", shortName(packet), "y-" + offset);
+                }
             }
+            ctx.fireChannelRead(translated);
+        } catch (Throwable t) {
+            // Never forward an unshifted packet while a window offset is active: that would corrupt
+            // the client's coordinate frame. Drop and log instead.
+            diagnostics.warn("inbound transform failed for " + shortName(packet) + " (dropped, offset=" + offset + ")", t);
         }
-        ctx.fireChannelRead(translated);
     }
 
     /** Records block and block-entity changes in the chunk journal, in real coordinates, before translation. */
@@ -931,7 +956,9 @@ public final class HauteurHandler extends ChannelDuplexHandler {
         state.resetChunkCache();
         state.nextWorldGeneration();
         state.clearWindow();
-        state.clearTeleportFrames();
+        // Keep teleport frames: a delayed ack for a pre-respawn teleport may still arrive and must
+        // be translated with the frame that produced it, not the post-respawn offset (which is 0).
+        // The frame map is bounded and entries are removed on acknowledgement.
         state.setWindowDirty(true);
         resetTransition();
     }
