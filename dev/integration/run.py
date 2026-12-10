@@ -198,6 +198,10 @@ def _dump_server_diagnostics(server, client=None):
             chunk = ' || '.join(priority[i:i+4])
             _emit_error('SRV-ERR: ' + chunk)
 
+ITEST_MODE = os.environ.get('ITEST_MODE', 'full')  # full | no_hauteur | no_window_switch
+NO_HAUTEUR = ITEST_MODE == 'no_hauteur'
+WINDOW_SWITCH = ITEST_MODE not in ('no_hauteur', 'no_window_switch')
+
 server = client = None
 try:
     # First boot creates Geyser config.
@@ -232,25 +236,32 @@ try:
     server.command('gamemode creative HauteurBot')
     time.sleep(2)
 
-    # Problem 1 regression: the world-manager wrapper must be installed. The old code failed when the
-    # Spigot bootstrap had not published the world manager yet at post-init. Session init/join is the
-    # deterministic fallback, so check after the bot has connected.
-    try:
-        server.wait(lambda line: '[Hauteur] world manager wrapped' in line, 45,
-                    label='world manager wrapper installed')
-    except RuntimeError:
-        print('=== HAUTEUR DIAGNOSTICS ===')
-        diag = []
-        for line in server.lines:
-            if 'hauteur' in line.lower():
-                msg = 'DIAG: ' + line.rstrip()
-                print(msg)
-                diag.append(line.rstrip())
-        print('=== END DIAGNOSTICS ===')
-        (log_dir / 'probe-result.log').write_text('\n'.join(diag) + '\n')
-        raise
-    if server.has(lambda line: 'could not wrap the platform world manager' in line):
-        raise AssertionError('World manager wrapper was not installed (regression of problem 1)')
+    if NO_HAUTEUR:
+        print('MODE: no_hauteur control (Hauteur extension not installed)')
+    elif not WINDOW_SWITCH:
+        print('MODE: no_window_switch control (Hauteur installed, no window-switch scenario)')
+    else:
+        print('MODE: full (Hauteur installed, window-switch scenario)')
+    if not NO_HAUTEUR:
+        # Problem 1 regression: the world-manager wrapper must be installed. The old code failed when the
+        # Spigot bootstrap had not published the world manager yet at post-init. Session init/join is the
+        # deterministic fallback, so check after the bot has connected.
+        try:
+            server.wait(lambda line: '[Hauteur] world manager wrapped' in line, 45,
+                        label='world manager wrapper installed')
+        except RuntimeError:
+            print('=== HAUTEUR DIAGNOSTICS ===')
+            diag = []
+            for line in server.lines:
+                if 'hauteur' in line.lower():
+                    msg = 'DIAG: ' + line.rstrip()
+                    print(msg)
+                    diag.append(line.rstrip())
+            print('=== END DIAGNOSTICS ===')
+            (log_dir / 'probe-result.log').write_text('\n'.join(diag) + '\n')
+            raise
+        if server.has(lambda line: 'could not wrap the platform world manager' in line):
+            raise AssertionError('World manager wrapper was not installed (regression of problem 1)')
 
     def teleport_coherent(server, client, dimension, x, y, z, after=None, expect_dimension_reset=False,
                           expect_window_switch=False, label=None):
@@ -310,56 +321,75 @@ try:
     cursor, _ = teleport_coherent(server, client, 'minecraft:the_end', 0, 100, 0,
                                   after=cursor, expect_dimension_reset=True, label='end y=100')
 
-    # Proven window-switch regression in the Nullscape-extended End (same coordinates as the original
-    # passing probe: real Y=350 -> client Y=223.62, then back to real Y=120 -> client Y=121.62).
-    cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
-                      after=cursor, expect_window_switch=True)
-    cursor = teleport(server, client, 'minecraft:the_end', 0, 120, 0, 121.62,
-                      after=cursor, expect_window_switch=True)
-
-    # Block update path: server-side setblock should produce a client update_block.
-    block_cursor = len(client.lines)
-    server.command('execute in minecraft:the_end run setblock 2 120 2 minecraft:stone')
-    server.wait(lambda line: 'Changed the block' in line, 30, label='setblock')
-    client.wait(lambda line: 'PACKET update_block' in line, 30, block_cursor, label='update_block packet')
-
-    # Entity present before a window switch in the End: summon, then force a switch.
-    # This exercises the entity re-home path added for problem 2 (entities already known to Geyser).
-    server.command('execute in minecraft:the_end run summon minecraft:pig 2 120 2')
-    server.wait(lambda line: 'Summoned new' in line, 30, label='summon pig')
-    entity_cursor = len(client.lines)
-    client.wait(lambda line: line.startswith('PACKET add_entity ') or line.startswith('PACKET add_actor ')
-                or line.startswith('PACKET add_item_entity '), 30, entity_cursor,
-                label='entity add packet')
-    # Force a switch while the entity is known to the client.
-    cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
-                      after=entity_cursor, expect_window_switch=True)
-    # The re-home emits MoveEntityAbsolute packets; observe some entity motion/move traffic after switch.
-    # (Exact packet names vary across bedrock-protocol mappings; JSONL has the full record.)
-    try:
-        client.wait(lambda line: line.startswith('PACKET move_entity') or line.startswith('PACKET move_actor')
-                    or line.startswith('PACKET set_entity_motion'), 15, cursor,
-                    label='entity movement after window switch (re-home)')
-    except RuntimeError:
-        # Soft assertion: entity re-home is best-effort and packet naming varies; the unit tests cover the call.
-        print('WARN: no entity move packet observed after switch (see JSONL logs)')
-
-    # End -> Overworld return after windowing (regression: must not strand the client).
-    # Repeated to catch timing-sensitive failures.
-    for i in range(3):
-        cursor, _ = teleport_coherent(server, client, 'minecraft:overworld', 10, 100, 10,
-                                      after=cursor, expect_dimension_reset=True,
-                                      label=f'end->overworld after window switch #{i+1}')
-        # Back to End and force a window switch before returning again.
-        cursor, _ = teleport_coherent(server, client, 'minecraft:the_end', 0, 100, 0,
-                                      after=cursor, expect_dimension_reset=True,
-                                      label=f'return to end y=100 #{i+1}')
+    if WINDOW_SWITCH:
+        # Proven window-switch regression in the Nullscape-extended End (same coordinates as the original
+        # passing probe: real Y=350 -> client Y=223.62, then back to real Y=120 -> client Y=121.62).
         cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
                           after=cursor, expect_window_switch=True)
-    # Final return to Overworld for reconnect/reset tests.
-    cursor, _ = teleport_coherent(server, client, 'minecraft:overworld', 10, 100, 10,
-                                  after=cursor, expect_dimension_reset=True,
-                                  label='end->overworld final')
+        cursor = teleport(server, client, 'minecraft:the_end', 0, 120, 0, 121.62,
+                          after=cursor, expect_window_switch=True)
+
+        # Block update path: server-side setblock should produce a client update_block.
+        block_cursor = len(client.lines)
+        server.command('execute in minecraft:the_end run setblock 2 120 2 minecraft:stone')
+        server.wait(lambda line: 'Changed the block' in line, 30, label='setblock')
+        client.wait(lambda line: 'PACKET update_block' in line, 30, block_cursor, label='update_block packet')
+
+        # Entity present before a window switch in the End: summon, then force a switch.
+        # This exercises the entity re-home path added for problem 2 (entities already known to Geyser).
+        server.command('execute in minecraft:the_end run summon minecraft:pig 2 120 2')
+        server.wait(lambda line: 'Summoned new' in line, 30, label='summon pig')
+        entity_cursor = len(client.lines)
+        client.wait(lambda line: line.startswith('PACKET add_entity ') or line.startswith('PACKET add_actor ')
+                    or line.startswith('PACKET add_item_entity '), 30, entity_cursor,
+                    label='entity add packet')
+        # Force a switch while the entity is known to the client.
+        cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
+                          after=entity_cursor, expect_window_switch=True)
+        # The re-home emits MoveEntityAbsolute packets; observe some entity motion/move traffic after switch.
+        # (Exact packet names vary across bedrock-protocol mappings; JSONL has the full record.)
+        try:
+            client.wait(lambda line: line.startswith('PACKET move_entity') or line.startswith('PACKET move_actor')
+                        or line.startswith('PACKET set_entity_motion'), 15, cursor,
+                        label='entity movement after window switch (re-home)')
+        except RuntimeError:
+            # Soft assertion: entity re-home is best-effort and packet naming varies; the unit tests cover the call.
+            print('WARN: no entity move packet observed after switch (see JSONL logs)')
+
+        # End -> Overworld return after windowing (regression: must not strand the client).
+        # Repeated to catch timing-sensitive failures.
+        for i in range(3):
+            cursor, _ = teleport_coherent(server, client, 'minecraft:overworld', 10, 100, 10,
+                                          after=cursor, expect_dimension_reset=True,
+                                          label=f'end->overworld after window switch #{i+1}')
+            # Back to End and force a window switch before returning again.
+            cursor, _ = teleport_coherent(server, client, 'minecraft:the_end', 0, 100, 0,
+                                          after=cursor, expect_dimension_reset=True,
+                                          label=f'return to end y=100 #{i+1}')
+            cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
+                              after=cursor, expect_window_switch=True)
+        # Final return to Overworld for reconnect/reset tests.
+        cursor, _ = teleport_coherent(server, client, 'minecraft:overworld', 10, 100, 10,
+                                      after=cursor, expect_dimension_reset=True,
+                                      label='end->overworld final')
+    else:
+        # Control: same End/Overworld round-trips at safe coords, no window switch.
+        # Proves Geyser+bot+server (and Hauteur passthrough, when installed) handle
+        # cross-dimension returns without the window-switch variable.
+        block_cursor = len(client.lines)
+        server.command('execute in minecraft:the_end run setblock 2 100 2 minecraft:stone')
+        server.wait(lambda line: 'Changed the block' in line, 30, label='setblock')
+        client.wait(lambda line: 'PACKET update_block' in line, 30, block_cursor, label='update_block packet')
+        for i in range(3):
+            cursor, _ = teleport_coherent(server, client, 'minecraft:overworld', 10, 100, 10,
+                                          after=cursor, expect_dimension_reset=True,
+                                          label=f'end->overworld safe #{i+1}')
+            cursor, _ = teleport_coherent(server, client, 'minecraft:the_end', 0, 100, 0,
+                                          after=cursor, expect_dimension_reset=True,
+                                          label=f'return to end y=100 safe #{i+1}')
+        cursor, _ = teleport_coherent(server, client, 'minecraft:overworld', 10, 100, 10,
+                                      after=cursor, expect_dimension_reset=True,
+                                      label='end->overworld safe final')
 
     # Disconnect/reconnect.
     old_client = client
@@ -373,17 +403,22 @@ try:
     server.command('gamemode creative HauteurBot')
     cursor = teleport(server, client, 'minecraft:overworld', 10, 100, 10, 101.62,
                       expect_dimension_reset=True)
-    # Reconnect sanity: window switch still works after reconnect (proven End sequence).
+    # Reconnect sanity.
     cursor, _ = teleport_coherent(server, client, 'minecraft:the_end', 0, 100, 0,
                                   after=cursor, expect_dimension_reset=True, label='reconnect end y=100')
-    cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
-                      after=cursor, expect_window_switch=True)
+    if WINDOW_SWITCH:
+        cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
+                          after=cursor, expect_window_switch=True)
+        # End -> Overworld return after reconnect + window switch.
+        cursor, _ = teleport_coherent(server, client, 'minecraft:overworld', 10, 100, 10,
+                                      after=cursor, expect_dimension_reset=True,
+                                      label='reconnect end->overworld after window switch')
+    else:
+        cursor, _ = teleport_coherent(server, client, 'minecraft:overworld', 10, 100, 10,
+                                      after=cursor, expect_dimension_reset=True,
+                                      label='reconnect end->overworld safe')
 
-    # End -> Overworld return after reconnect + window switch.
-    cursor, _ = teleport_coherent(server, client, 'minecraft:overworld', 10, 100, 10,
-                                  after=cursor, expect_dimension_reset=True,
-                                  label='reconnect end->overworld after window switch')
-
+    # Reload Geyser and ensure Hauteur stays attached / wrapper remains.
     # Reload Geyser and ensure Hauteur stays attached / wrapper remains.
     server_cursor = len(server.lines)
     server.command('geyser reload')
@@ -391,14 +426,18 @@ try:
                 server_cursor, label='geyser reload')
     # Give the reload a moment to settle.
     time.sleep(5)
-    # The wrapper should still be installed (adopted on reload) or re-installed.
-    if server.has(lambda line: 'could not wrap the platform world manager' in line):
-        raise AssertionError('World manager wrapper failed after reload')
+    if not NO_HAUTEUR:
+        # The wrapper should still be installed (adopted on reload) or re-installed.
+        if server.has(lambda line: 'could not wrap the platform world manager' in line):
+            raise AssertionError('World manager wrapper failed after reload')
 
     assert_no_server_error(server)
-    print('PROBE COMPLETE: wrapper installed, Nullscape enabled, overworld/nether/end teleports ok, '
-          'window switches both directions ok, block update observed, reconnect ok, reload ok '
-          '(End->Overworld cross-dimension return not covered)')
+    if WINDOW_SWITCH:
+        print('PROBE COMPLETE (full): wrapper installed, Nullscape enabled, overworld/nether/end teleports ok, '
+              'window switches both directions ok, block update observed, end->overworld after window switch ok, '
+              'reconnect ok, reload ok')
+    else:
+        print('PROBE COMPLETE (' + ITEST_MODE + '): control run ok, safe cross-dimension/end->overworld round-trips ok, reconnect ok, reload ok')
 except Exception as e:
     import traceback
     # Put the most important server lines into the failure message (annotations are limited).

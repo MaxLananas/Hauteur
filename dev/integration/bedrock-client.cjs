@@ -16,12 +16,22 @@ const client = bedrock.createClient({
 })
 
 let spawned = false
+let runtimeEntityId = null
 const timer = setTimeout(() => { console.error('TIMEOUT'); client.close(); process.exit(1) }, 300000)
 
 function log(obj) {
   const line = JSON.stringify(obj, (_, v) => typeof v === 'bigint' ? v.toString() : v)
   console.log(line)
   out.write(line + '\n')
+}
+
+function queueSafe(name, params) {
+  try {
+    client.queue(name, params)
+    console.log('CLIENT_SENT ' + name + ' ' + JSON.stringify(params, (_, v) => typeof v === 'bigint' ? v.toString() : v))
+  } catch (e) {
+    console.error('CLIENT_SEND_ERROR ' + name + ' ' + (e && e.stack || e))
+  }
 }
 
 client.on('spawn', () => { spawned = true; console.log('TEST_CLIENT_SPAWNED') })
@@ -31,8 +41,37 @@ client.on('packet', (packet) => {
   if (!name) return
   const p = packet.data.params
   if (name === 'start_game') {
-    const runtimeEntityId = p.runtime_entity_id?.toString?.() ?? p.runtime_entity_id
-    log({ type: 'packet', name, runtime_entity_id: runtimeEntityId, position: p.player_position, dimension: p.dimension })
+    runtimeEntityId = p.runtime_entity_id
+    const runtimeEntityIdStr = p.runtime_entity_id?.toString?.() ?? p.runtime_entity_id
+    log({ type: 'packet', name, runtime_entity_id: runtimeEntityIdStr, position: p.player_position, dimension: p.dimension })
+    return
+  }
+  // Dimension change: Geyser sends ChangeDimensionPacket then PlayerActionPacket DIMENSION_CHANGE_SUCCESS.
+  // The Bedrock client is expected to respond with a PlayerActionPacket dimension_change_ack after loading
+  // (Geyser's BedrockPlayerActionTranslator handles DIMENSION_CHANGE_SUCCESS from the client).
+  if (name === 'change_dimension') {
+    log({ type: 'packet', name, params: p })
+    console.log('PACKET', name, JSON.stringify(p, (_, v) => typeof v === 'bigint' ? v.toString() : v))
+    if (runtimeEntityId !== null && runtimeEntityId !== undefined) {
+      queueSafe('player_action', {
+        runtime_entity_id: runtimeEntityId,
+        action: 'dimension_change_ack',
+        position: { x: 0, y: 0, z: 0 },
+        result_position: { x: 0, y: 0, z: 0 },
+        face: 0
+      })
+    }
+    return
+  }
+  // Respawn: Geyser sends RespawnPacket SERVER_READY during spawn/dimension spawn.
+  // Real client responds with CLIENT_READY (state 2); Geyser translates it to ServerboundClientCommandPacket.
+  if (name === 'respawn' && p && p.state === 1) {
+    log({ type: 'packet', name, params: p })
+    queueSafe('respawn', {
+      position: p.position || { x: 0, y: 0, z: 0 },
+      state: 2,
+      runtime_entity_id: p.runtime_entity_id ?? runtimeEntityId ?? 0
+    })
     return
   }
   const interesting = ['start_game', 'change_dimension', 'move_player', 'level_chunk', 'disconnect',

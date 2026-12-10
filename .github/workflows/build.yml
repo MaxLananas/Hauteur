@@ -11,6 +11,10 @@ on:
         description: 'Run isolated Paper, Nullscape and headless Bedrock protocol integration probe'
         type: boolean
         default: false
+      integration_mode:
+        description: 'Integration probe mode: full, no_hauteur, no_window_switch'
+        type: string
+        default: 'full'
       geyser_drift:
         description: 'Rebuild against the newest Geyser snapshot (drift probe)'
         type: boolean
@@ -107,6 +111,7 @@ jobs:
         if: ${{ inputs.integration == true }}
         env:
           ITEST_DIR: ${{ runner.temp }}/hauteur-integration
+          ITEST_MODE: ${{ inputs.integration_mode || 'full' }}
         run: |
           set -euo pipefail
           set +e
@@ -114,7 +119,7 @@ jobs:
           result=$?
           cat "$RUNNER_TEMP/integration-output.log"
           if [ "$result" -eq 0 ]; then
-            grep -E 'server: .*([Nn]ullscape|height window|Teleported)|client: (TEST_CLIENT|PACKET move_player)|PROBE COMPLETE' "$RUNNER_TEMP/integration-output.log" | while IFS= read -r line; do
+            grep -E 'MODE:|server: .*([Nn]ullscape|height window|Teleported)|client: (TEST_CLIENT|PACKET move_player)|PROBE COMPLETE' "$RUNNER_TEMP/integration-output.log" | while IFS= read -r line; do
               printf '::notice::%s\n' "$(printf '%s' "$line" | tr -d '\r' | cut -c1-500 | sed 's/%/%25/g')"
             done
           fi

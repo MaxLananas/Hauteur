@@ -10,7 +10,9 @@ sha=$(jq -er '.downloads["server:default"].checksums.sha256' <<<"$api")
 curl -fsSL -A "$ua" "$url" -o "$ITEST_DIR/paper.jar"
 echo "$sha  $ITEST_DIR/paper.jar" | sha256sum -c -
 curl -fsSL 'https://download.geysermc.org/v2/projects/geyser/versions/2.12.2/builds/latest/downloads/spigot' -o "$ITEST_DIR/plugins/Geyser-Spigot.jar"
-cp target/hauteur-2.0.0.jar "$ITEST_DIR/plugins/Geyser-Spigot/extensions/hauteur.jar"
+if [ "${ITEST_MODE:-full}" != "no_hauteur" ] && [ "${ITEST_NO_HAUTEUR:-0}" != "1" ]; then
+  cp target/hauteur-2.0.0.jar "$ITEST_DIR/plugins/Geyser-Spigot/extensions/hauteur.jar"
+fi
 # Select a released 26.3 datapack, and fail rather than silently test the vanilla End.
 versions=$(curl -fsSL -A "$ua" 'https://api.modrinth.com/v2/project/nullscape/version?game_versions=%5B%2226.3%22%5D&loaders=%5B%22datapack%22%5D')
 null_url=$(jq -er '[.[] | select(.version_type == "release") | .files[] | select(.primary == true) | .url][0]' <<<"$versions")
