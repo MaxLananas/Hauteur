@@ -244,9 +244,13 @@ try:
         '    stun-discovery: true': '    stun-discovery: false',
         '  auth-type: online': '  auth-type: offline',
         '    validate-bedrock-login: true': '    validate-bedrock-login: false',
+        'debug-mode: false': 'debug-mode: true',
     }
     for old, new in changes.items():
         if old not in config:
+            if old == 'debug-mode: false':
+                print('WARN: could not enable Geyser debug-mode (config key not found)')
+                continue
             raise RuntimeError(f'Unexpected Geyser config; missing {old}')
         config = config.replace(old, new, 1)
     cfg.write_text(config)
