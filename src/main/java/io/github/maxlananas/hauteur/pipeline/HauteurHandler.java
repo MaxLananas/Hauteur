@@ -427,9 +427,11 @@ public final class HauteurHandler extends ChannelDuplexHandler {
      * translated in the new frame.
      */
     private void inboundAuthoritative(ChannelHandlerContext ctx, MinecraftPacket packet, double rawY, boolean relativeY) {
-        if (core.config().logSwitches && packet instanceof ClientboundPlayerPositionPacket) {
+        if (core.config().logSwitches && (packet instanceof ClientboundPlayerPositionPacket
+                || packet instanceof ClientboundTeleportEntityPacket
+                || packet instanceof ClientboundEntityPositionSyncPacket)) {
             HauteurSession.WindowConfig w = state.window();
-            logger.info("[Hauteur] pos y=" + rawY + " relY=" + relativeY
+            logger.info("[Hauteur] pos " + shortName(packet) + " y=" + rawY + " relY=" + relativeY
                 + " offset=" + state.offset()
                 + " window=" + (w == null ? "null" : (w.needed() ? "needed" : "passthrough"))
                 + " applies=" + appliesToPlayer());
