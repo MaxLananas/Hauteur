@@ -169,7 +169,7 @@ public final class HauteurHandler extends ChannelDuplexHandler {
                 replayWorld(w, 0, true);
                 if (wasShifted) {
                     session.rehomeEntities(previousOffset, 0);
-                    if (session.isSpawned()) {
+                    if (session.isSpawned() && Double.isFinite(realY)) {
                         injectPlayerSnap(realY, 0);
                     }
                 }
@@ -979,6 +979,7 @@ public final class HauteurHandler extends ChannelDuplexHandler {
             state.nextFreezeEpoch();
             state.setOffset(0);
             state.setFrozenFrameOffset(0);
+            state.setLastSeenRealY(0);
             state.switchQueued().set(false);
             held.clearAndComplete(); // never leave Geyser's write futures hanging
             state.clearGhostReverts();
