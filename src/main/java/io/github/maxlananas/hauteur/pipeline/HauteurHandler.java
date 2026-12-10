@@ -427,6 +427,13 @@ public final class HauteurHandler extends ChannelDuplexHandler {
      * translated in the new frame.
      */
     private void inboundAuthoritative(ChannelHandlerContext ctx, MinecraftPacket packet, double rawY, boolean relativeY) {
+        if (core.config().logSwitches && packet instanceof ClientboundPlayerPositionPacket) {
+            HauteurSession.WindowConfig w = state.window();
+            logger.info("[Hauteur] pos y=" + rawY + " relY=" + relativeY
+                + " offset=" + state.offset()
+                + " window=" + (w == null ? "null" : (w.needed() ? "needed" : "passthrough"))
+                + " applies=" + appliesToPlayer());
+        }
         if (appliesToPlayer()) {
             double realY = relativeY ? state.lastSeenRealY() + rawY : rawY;
             // A non-finite Y is never an anchor: it would poison the frame resolver and any later snap.
