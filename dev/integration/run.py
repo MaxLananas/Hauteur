@@ -160,41 +160,43 @@ def _emit_error(msg):
     print(f'::error title=Integration probe::{one}', flush=True)
 
 def _dump_server_diagnostics(server, client=None):
+    # Emit client position evidence first (most useful when the failure is a position mismatch).
+    if client:
+        move_lines = [l.rstrip() for l in client.lines if 'move_player' in l]
+        tail = move_lines[-20:]
+        for i in range(0, len(tail), 4):
+            chunk = ' || '.join(tail[i:i+4])
+            _emit_error('CLIENT-MOVE: ' + chunk)
+        pkt_lines = [l.rstrip() for l in client.lines if l.startswith('PACKET') or 'dimension' in l.lower() or 'change_dimension' in l.lower()]
+        tail2 = pkt_lines[-12:]
+        for i in range(0, len(tail2), 4):
+            chunk = ' || '.join(tail2[i:i+4])
+            _emit_error('CLIENT-PKT: ' + chunk)
     if server:
+        interesting = []
+        for line in server.lines:
+            l = line.rstrip()
+            ll = l.lower()
+            if 'hauteur' in ll or 'height window' in ll or 'teleported' in ll or 'dimension' in ll:
+                interesting.append(l)
+        tail_lines = interesting[-20:]
+        for i in range(0, len(tail_lines), 4):
+            chunk = ' || '.join(tail_lines[i:i+4])
+            _emit_error('SERVER: ' + chunk)
         # High priority: Hauteur errors / exceptions / quarantines / stack traces.
         priority = []
         for line in server.lines:
             l = line.rstrip()
             ll = l.lower()
             stripped = l.lstrip()
-            if ('[hauteur]' in ll and ('error' in ll or 'warn' in ll or 'exception' in ll or 'quarantin' in ll))                     or ('exception' in ll) or ('caused by' in ll)                     or ('at io.github.maxlananas' in l)                     or (stripped.startswith('at ') and 'hauteur' in ll):
+            if ('[hauteur]' in ll and ('error' in ll or 'warn' in ll or 'exception' in ll or 'quarantin' in ll)) \
+                    or ('exception' in ll) or ('caused by' in ll) \
+                    or ('at io.github.maxlananas' in l) \
+                    or (stripped.startswith('at ') and 'hauteur' in ll):
                 priority.append(l)
-        for i in range(0, min(len(priority), 30), 3):
-            chunk = ' || '.join(priority[i:i+3])
+        for i in range(0, min(len(priority), 16), 4):
+            chunk = ' || '.join(priority[i:i+4])
             _emit_error('SRV-ERR: ' + chunk)
-    if client:
-        move_lines = [l.rstrip() for l in client.lines if 'move_player' in l]
-        tail = move_lines[-30:]
-        for i in range(0, len(tail), 5):
-            chunk = ' || '.join(tail[i:i+5])
-            _emit_error('CLIENT-MOVE: ' + chunk)
-        pkt_lines = [l.rstrip() for l in client.lines if 'PACKET' in l]
-        tail2 = pkt_lines[-10:]
-        for i in range(0, len(tail2), 5):
-            chunk = ' || '.join(tail2[i:i+5])
-            _emit_error('CLIENT-PKT: ' + chunk)
-    if not server:
-        return
-    interesting = []
-    for line in server.lines:
-        l = line.rstrip()
-        ll = l.lower()
-        if 'hauteur' in ll or 'height window' in ll or 'teleported' in ll:
-            interesting.append(l)
-    tail_lines = interesting[-30:]
-    for i in range(0, len(tail_lines), 5):
-        chunk = ' || '.join(tail_lines[i:i+5])
-        _emit_error('SERVER: ' + chunk)
 
 server = client = None
 try:
@@ -280,7 +282,12 @@ try:
                 break
             time.sleep(0.2)
         if not found:
-            raise RuntimeError(f'No coherent client teleport for {target_name}; see logs')
+            last = []
+            for line in client.lines[client_cursor:]:
+                pkt = parse_move_player(line)
+                if pkt:
+                    last.append(f"y={pkt['y']:.2f} x={pkt['x']:.2f} z={pkt['z']:.2f} m={pkt.get('mode')} dy={pkt['y']-(y+PLAYER_EYE):.2f}")
+            raise RuntimeError(f'No coherent client teleport for {target_name}; want x={x+0.5:.1f} z={z+0.5:.1f} realY={y}; moves={last[-4:]}')
         if expect_window_switch:
             server.wait(lambda line: '[Hauteur]' in line and 'height window' in line, 45, server_cursor,
                         label=f'window switch at y={y}')

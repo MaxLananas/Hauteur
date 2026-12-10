@@ -324,7 +324,17 @@ public final class HauteurHandler extends ChannelDuplexHandler {
                     int queued = pendingWorldPackets.size();
                     worldBarrier = false;
                     while (!worldBarrier && !pendingWorldPackets.isEmpty()) {
-                        channelRead(ctx, pendingWorldPackets.removeFirst());
+                        MinecraftPacket queuedPacket = pendingWorldPackets.removeFirst();
+                        try {
+                            channelRead(ctx, queuedPacket);
+                        } catch (Throwable t) {
+                            logger.error("[Hauteur] replay of queued packet failed after dimension barrier: " + shortName(queuedPacket), t);
+                            try {
+                                ctx.fireChannelRead(queuedPacket);
+                            } catch (Throwable t2) {
+                                logger.error("[Hauteur] could not forward queued packet after replay failure: " + shortName(queuedPacket), t2);
+                            }
+                        }
                     }
                     if (queued > 0 && core.config().logSwitches) {
                         logger.info("[Hauteur] dimension barrier released (" + shortName(packet) + ", queued=" + queued + ")");
