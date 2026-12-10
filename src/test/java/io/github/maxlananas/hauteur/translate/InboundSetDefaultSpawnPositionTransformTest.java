@@ -58,11 +58,29 @@ class InboundSetDefaultSpawnPositionTransformTest {
     @Test
     void globalPosReflectiveFallbackSupportsRecordStyleAccessors() {
         // Simulates a MCProtocolLib GlobalPos shape that exposes record-style position()/dimension()
-        // instead of getter-style getPosition()/getDimension() (the runtime mismatch that caused
-        // NoSuchMethodError in integration).
+        // instead of getter-style getPosition()/getDimension().
         Object recordLike = new RecordLikeGlobalPos(Key.key("minecraft:overworld"), Vector3i.from(7, 80, -3));
         assertEquals(Vector3i.from(7, 80, -3), InboundYTransforms.globalPosPosition(recordLike));
         assertEquals(Key.key("minecraft:overworld"), InboundYTransforms.globalPosDimension(recordLike));
+    }
+
+    @Test
+    void globalPosReflectiveFallbackSupportsStringDimensionGetter() {
+        // Simulates the actual runtime ABI mismatch seen in CI: getDimension() exists but returns String
+        // (not Key), causing NoSuchMethodError for the Key-returning descriptor. The position getter
+        // still returns Vector3i.
+        Object stringDim = new StringDimensionGlobalPos("minecraft:overworld", Vector3i.from(7, 80, -3));
+        assertEquals(Vector3i.from(7, 80, -3), InboundYTransforms.globalPosPosition(stringDim));
+        assertEquals(Key.key("minecraft:overworld"), InboundYTransforms.globalPosDimension(stringDim));
+    }
+
+    @Test
+    void makeGlobalPosBuildsKeyConstructorShape() {
+        // Normal compile-time shape: (Key, Vector3i) constructor is present.
+        GlobalPos original = new GlobalPos(Key.key("minecraft:the_end"), Vector3i.from(0, 64, 0));
+        GlobalPos shifted = InboundYTransforms.makeGlobalPos(original, Key.key("minecraft:the_end"), Vector3i.from(0, -64, 0));
+        assertEquals(Key.key("minecraft:the_end"), shifted.getDimension());
+        assertEquals(Vector3i.from(0, -64, 0), shifted.getPosition());
     }
 
     /** Minimal record-style stand-in: no getPosition()/getDimension() methods. */
@@ -80,6 +98,25 @@ class InboundSetDefaultSpawnPositionTransformTest {
         }
 
         public Vector3i position() {
+            return position;
+        }
+    }
+
+    /** Stand-in for the runtime ABI mismatch: getDimension() returns String, not Key. */
+    static final class StringDimensionGlobalPos {
+        private final String dimension;
+        private final Vector3i position;
+
+        StringDimensionGlobalPos(String dimension, Vector3i position) {
+            this.dimension = dimension;
+            this.position = position;
+        }
+
+        public String getDimension() {
+            return dimension;
+        }
+
+        public Vector3i getPosition() {
             return position;
         }
     }

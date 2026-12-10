@@ -145,7 +145,7 @@ public final class InboundYTransforms {
             if (pos == null || dimension == null) {
                 return packet;
             }
-            return p.withGlobalPos(new GlobalPos(dimension, shift(pos, offset)));
+            return p.withGlobalPos(makeGlobalPos(gp, dimension, shift(pos, offset)));
         }
         if (packet instanceof ClientboundDamageEventPacket p) {
             // The source position is absolute (the place the hit came from). Absent when the source has none.
@@ -190,27 +190,71 @@ public final class InboundYTransforms {
 
     static Vector3i globalPosPosition(Object gp) {
         try {
-            return ((GlobalPos) gp).getPosition();
-        } catch (NoSuchMethodError | ClassCastException e) {
-            try {
-                return (Vector3i) gp.getClass().getMethod("position").invoke(gp);
-            } catch (Throwable t) {
-                t.addSuppressed(e);
-                throw new RuntimeException("Cannot read GlobalPos.position (incompatible MCProtocolLib on runtime)", t);
-            }
+            Object v = gp.getClass().getMethod("getPosition").invoke(gp);
+            return (Vector3i) v;
+        } catch (NoSuchMethodException ignored) {
+            // record-style accessor
+        } catch (Throwable t) {
+            throw new RuntimeException("Cannot read GlobalPos.position (incompatible MCProtocolLib on runtime)", t);
+        }
+        try {
+            return (Vector3i) gp.getClass().getMethod("position").invoke(gp);
+        } catch (Throwable t) {
+            throw new RuntimeException("Cannot read GlobalPos.position (incompatible MCProtocolLib on runtime)", t);
         }
     }
 
     static net.kyori.adventure.key.Key globalPosDimension(Object gp) {
+        Object raw;
         try {
-            return ((GlobalPos) gp).getDimension();
-        } catch (NoSuchMethodError | ClassCastException e) {
+            raw = gp.getClass().getMethod("getDimension").invoke(gp);
+        } catch (NoSuchMethodException ignored) {
             try {
-                return (net.kyori.adventure.key.Key) gp.getClass().getMethod("dimension").invoke(gp);
+                raw = gp.getClass().getMethod("dimension").invoke(gp);
             } catch (Throwable t) {
-                t.addSuppressed(e);
                 throw new RuntimeException("Cannot read GlobalPos.dimension (incompatible MCProtocolLib on runtime)", t);
             }
+        } catch (Throwable t) {
+            throw new RuntimeException("Cannot read GlobalPos.dimension (incompatible MCProtocolLib on runtime)", t);
+        }
+        if (raw == null) {
+            return null;
+        }
+        if (raw instanceof net.kyori.adventure.key.Key key) {
+            return key;
+        }
+        if (raw instanceof String s) {
+            return net.kyori.adventure.key.Key.key(s);
+        }
+        // Some builds may expose a ResourceLocation/Key-like object; toString() is the last safe fallback.
+        try {
+            return net.kyori.adventure.key.Key.key(raw.toString());
+        } catch (Throwable t) {
+            throw new RuntimeException("Cannot convert GlobalPos.dimension value of type " + raw.getClass().getName(), t);
+        }
+    }
+
+    static GlobalPos makeGlobalPos(Object original, net.kyori.adventure.key.Key dimension, Vector3i position) {
+        Class<?> cls = original.getClass();
+        // Try (Key, Vector3i) constructor (matches compile-time API).
+        try {
+            return (GlobalPos) cls.getConstructor(net.kyori.adventure.key.Key.class, Vector3i.class).newInstance(dimension, position);
+        } catch (NoSuchMethodException ignored) {
+        } catch (Throwable t) {
+            throw new RuntimeException("Cannot construct GlobalPos (Key,Vector3i)", t);
+        }
+        // Try (String, Vector3i) constructor (runtime MCProtocolLib variant returning String dimension).
+        try {
+            return (GlobalPos) cls.getConstructor(String.class, Vector3i.class).newInstance(dimension.asString(), position);
+        } catch (NoSuchMethodException ignored) {
+        } catch (Throwable t) {
+            throw new RuntimeException("Cannot construct GlobalPos (String,Vector3i)", t);
+        }
+        // Last resort: compile-time constructor (may link when signatures match).
+        try {
+            return new GlobalPos(dimension, position);
+        } catch (Throwable t) {
+            throw new RuntimeException("Cannot construct GlobalPos (incompatible MCProtocolLib on runtime)", t);
         }
     }
 }
