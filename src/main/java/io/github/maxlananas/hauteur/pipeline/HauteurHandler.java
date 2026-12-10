@@ -359,6 +359,12 @@ public final class HauteurHandler extends ChannelDuplexHandler {
                     while (!worldBarrier && !pendingWorldPackets.isEmpty()) {
                         Object queuedPacket = pendingWorldPackets.removeFirst();
                         try {
+                            if (core.config().logSwitches && (queuedPacket instanceof ClientboundPlayerPositionPacket
+                                    || queuedPacket instanceof ClientboundTeleportEntityPacket
+                                    || queuedPacket instanceof ClientboundEntityPositionSyncPacket
+                                    || queuedPacket instanceof ClientboundRespawnPacket)) {
+                                logger.info("[Hauteur] replaying queued packet: " + shortName(queuedPacket));
+                            }
                             channelRead(ctx, queuedPacket);
                         } catch (Throwable t) {
                             logger.error("[Hauteur] replay of queued packet failed after dimension barrier: " + shortName(queuedPacket), t);
@@ -432,7 +438,17 @@ public final class HauteurHandler extends ChannelDuplexHandler {
                 || packet instanceof ClientboundEntityPositionSyncPacket)) {
             HauteurSession.WindowConfig w = state.window();
             String player = session.hasPlayerEntity() ? (session.playerPosition().getX() + "," + session.playerPosition().getY() + "," + session.playerPosition().getZ()) : "na";
-            logger.info("[Hauteur] pos " + shortName(packet) + " y=" + rawY + " relY=" + relativeY
+            String posDetail = "";
+            if (packet instanceof ClientboundPlayerPositionPacket p) {
+                posDetail = " x=" + p.getPosition().getX() + " z=" + p.getPosition().getZ() + " id=" + p.getId();
+            } else if (packet instanceof ClientboundTeleportEntityPacket p) {
+                posDetail = " x=" + p.getPosition().getX() + " z=" + p.getPosition().getZ() + " id=" + p.getId();
+            } else if (packet instanceof ClientboundEntityPositionSyncPacket p) {
+                Vector3d ep = p.getEndPosition();
+                if (ep == null && p.getSteps() != null && !p.getSteps().isEmpty()) ep = p.getSteps().get(p.getSteps().size() - 1).position();
+                if (ep != null) posDetail = " x=" + ep.getX() + " z=" + ep.getZ();
+            }
+            logger.info("[Hauteur] pos " + shortName(packet) + " y=" + rawY + " relY=" + relativeY + posDetail
                 + " offset=" + state.offset()
                 + " window=" + (w == null ? "null" : (w.needed() ? "needed" : "passthrough"))
                 + " applies=" + appliesToPlayer()
