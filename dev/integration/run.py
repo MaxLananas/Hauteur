@@ -69,10 +69,11 @@ class Process:
         self.output.close()
 
 
-def wait_server_ready(server):
+def wait_server_ready(server, expect_hauteur=True):
     server.wait(lambda line: 'Done (' in line and 'For help' in line, 300, label='server ready')
     server.wait(lambda line: 'Started Geyser on ' in line, 120, label='geyser started')
-    server.wait(lambda line: '[Hauteur] windowed height support active' in line, 30, label='hauteur active')
+    if expect_hauteur:
+        server.wait(lambda line: '[Hauteur] windowed height support active' in line, 30, label='hauteur active')
 
 
 def start_client(name='client'):
@@ -226,7 +227,7 @@ try:
     cfg.write_text(config)
 
     server = Process('server', ['java', '-Xms512M', '-Xmx2G', '-jar', 'paper.jar', 'nogui'], root)
-    wait_server_ready(server)
+    wait_server_ready(server, expect_hauteur=not NO_HAUTEUR)
     server.command('datapack list enabled')
     server.wait(lambda line: 'nullscape' in line.lower() and 'enabled' in line.lower(), 20,
                 label='nullscape enabled')

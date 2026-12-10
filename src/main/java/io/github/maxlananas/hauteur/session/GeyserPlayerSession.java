@@ -133,7 +133,7 @@ public final class GeyserPlayerSession implements PlayerSession {
                 }
             }
         } catch (Throwable t) {
-            session.getGeyser().getLogger().error("[Hauteur] could not re-home tracked entities after window switch", t);
+            session.getGeyser().getLogger().error("[Hauteur] could not re-home tracked entities after window switch: " + t, t);
         }
         try {
             rehomeWaypoints(delta);
