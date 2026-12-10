@@ -204,19 +204,22 @@ public final class InboundYTransforms {
         }
     }
 
-    static net.kyori.adventure.key.Key globalPosDimension(Object gp) {
-        Object raw;
+    static Object globalPosDimensionRaw(Object gp) {
         try {
-            raw = gp.getClass().getMethod("getDimension").invoke(gp);
+            return gp.getClass().getMethod("getDimension").invoke(gp);
         } catch (NoSuchMethodException ignored) {
             try {
-                raw = gp.getClass().getMethod("dimension").invoke(gp);
+                return gp.getClass().getMethod("dimension").invoke(gp);
             } catch (Throwable t) {
                 throw new RuntimeException("Cannot read GlobalPos.dimension (incompatible MCProtocolLib on runtime)", t);
             }
         } catch (Throwable t) {
             throw new RuntimeException("Cannot read GlobalPos.dimension (incompatible MCProtocolLib on runtime)", t);
         }
+    }
+
+    static net.kyori.adventure.key.Key globalPosDimension(Object gp) {
+        Object raw = globalPosDimensionRaw(gp);
         if (raw == null) {
             return null;
         }
@@ -234,7 +237,46 @@ public final class InboundYTransforms {
         }
     }
 
+    private static final Object COERCE_FAIL = new Object();
+
+    private static Object coerceDimensionArg(Class<?> paramType, Object rawDimension, net.kyori.adventure.key.Key dimensionKey) {
+        if (rawDimension != null && paramType.isInstance(rawDimension)) {
+            return rawDimension;
+        }
+        if (paramType.isAssignableFrom(net.kyori.adventure.key.Key.class)) {
+            return dimensionKey;
+        }
+        if (paramType == String.class) {
+            return dimensionKey.asString();
+        }
+        // Try static factory/constructor-like: e.g. SomeKeyType.valueOf(String)
+        try {
+            java.lang.reflect.Method valueOf = paramType.getMethod("valueOf", String.class);
+            if (paramType.isAssignableFrom(valueOf.getReturnType())) {
+                return valueOf.invoke(null, dimensionKey.asString());
+            }
+        } catch (Throwable ignored) {
+        }
+        // Try static from/of(String)
+        for (String name : new String[]{"from", "of", "parse"}) {
+            try {
+                java.lang.reflect.Method m = paramType.getMethod(name, String.class);
+                if (paramType.isAssignableFrom(m.getReturnType())) {
+                    return m.invoke(null, dimensionKey.asString());
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return COERCE_FAIL;
+    }
+
     static GlobalPos makeGlobalPos(Object original, net.kyori.adventure.key.Key dimension, Vector3i position) {
+        Object rawDim = null;
+        try {
+            rawDim = globalPosDimensionRaw(original);
+        } catch (Throwable ignored) {
+            // fall back to converted key
+        }
         Class<?> cls = original.getClass();
         // Try (Key, Vector3i) constructor (matches compile-time API).
         try {
@@ -250,11 +292,42 @@ public final class InboundYTransforms {
         } catch (Throwable t) {
             throw new RuntimeException("Cannot construct GlobalPos (String,Vector3i)", t);
         }
+        // Try (rawDimType, Vector3i) if raw dimension was readable and is a different type.
+        if (rawDim != null && !(rawDim instanceof net.kyori.adventure.key.Key) && !(rawDim instanceof String)) {
+            try {
+                return (GlobalPos) cls.getConstructor(rawDim.getClass(), Vector3i.class).newInstance(rawDim, position);
+            } catch (NoSuchMethodException ignored) {
+            } catch (Throwable t) {
+                throw new RuntimeException("Cannot construct GlobalPos (rawDim,Vector3i)", t);
+            }
+        }
+        // Brute force: scan public constructors for a 2-arg shape (dim, pos) or (pos, dim).
+        try {
+            for (java.lang.reflect.Constructor<?> c : cls.getConstructors()) {
+                Class<?>[] p = c.getParameterTypes();
+                if (p.length != 2) continue;
+                if (Vector3i.class.isAssignableFrom(p[1])) {
+                    Object dim = coerceDimensionArg(p[0], rawDim, dimension);
+                    if (dim != COERCE_FAIL) {
+                        return (GlobalPos) c.newInstance(dim, position);
+                    }
+                }
+                if (Vector3i.class.isAssignableFrom(p[0])) {
+                    Object dim = coerceDimensionArg(p[1], rawDim, dimension);
+                    if (dim != COERCE_FAIL) {
+                        return (GlobalPos) c.newInstance(position, dim);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            throw new RuntimeException("Cannot construct GlobalPos by constructor scan: " + java.util.Arrays.toString(cls.getConstructors()), t);
+        }
         // Last resort: compile-time constructor (may link when signatures match).
         try {
             return new GlobalPos(dimension, position);
         } catch (Throwable t) {
-            throw new RuntimeException("Cannot construct GlobalPos (incompatible MCProtocolLib on runtime)", t);
+            throw new RuntimeException("Cannot construct GlobalPos (incompatible MCProtocolLib on runtime); constructors="
+                + java.util.Arrays.toString(cls.getConstructors()), t);
         }
     }
 }
