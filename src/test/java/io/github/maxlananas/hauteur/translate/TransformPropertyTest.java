@@ -10,11 +10,14 @@ import org.geysermc.mcprotocollib.protocol.data.game.level.block.BlockChangeEntr
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundTeleportEntityPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundBlockDestructionPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundBlockUpdatePacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundSetDefaultSpawnPositionPacket;
+import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.GlobalPos;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundMovePlayerPosPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundMovePlayerPosRotPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundMovePlayerRotPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundPlayerActionPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundUseItemOnPacket;
+import net.kyori.adventure.key.Key;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -143,5 +146,24 @@ class TransformPropertyTest {
         var chunk = new org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level
             .ClientboundForgetLevelChunkPacket(4, -9);
         assertSame(chunk, InboundYTransforms.apply(chunk, offset));
+    }
+
+    @Test
+    void setDefaultSpawnPositionShiftsY() {
+        GlobalPos gp = new GlobalPos(Key.key("minecraft:overworld"), Vector3i.from(10, 350, 20));
+        var packet = new ClientboundSetDefaultSpawnPositionPacket(gp, 1.0f, 2.0f);
+        var out = (ClientboundSetDefaultSpawnPositionPacket) InboundYTransforms.apply(packet, 128);
+        assertEquals(10, out.getGlobalPos().getPosition().getX());
+        assertEquals(222, out.getGlobalPos().getPosition().getY());
+        assertEquals(20, out.getGlobalPos().getPosition().getZ());
+        assertEquals(Key.key("minecraft:overworld"), out.getGlobalPos().getDimension());
+        assertEquals(1.0f, out.getYaw());
+        assertEquals(2.0f, out.getPitch());
+    }
+
+    @Test
+    void setDefaultSpawnPositionNullGlobalPosPassesThrough() {
+        var packet = new ClientboundSetDefaultSpawnPositionPacket(null, 0.0f, 0.0f);
+        assertSame(packet, InboundYTransforms.apply(packet, 128));
     }
 }

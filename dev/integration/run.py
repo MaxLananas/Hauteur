@@ -168,10 +168,17 @@ def _dump_server_diagnostics(server, client=None):
         for i in range(0, len(tail), 4):
             chunk = ' || '.join(tail[i:i+4])
             _emit_error('CLIENT-MOVE: ' + chunk)
-        pkt_lines = [l.rstrip() for l in client.lines if l.startswith('PACKET') or 'dimension' in l.lower() or 'change_dimension' in l.lower()]
+        pkt_lines = [l.rstrip() for l in client.lines if l.startswith('PACKET') or 'dimension' in l.lower() or 'change_dimension' in l.lower() or l.startswith('CLIENT_SENT') or l.startswith('CLIENT_SEND_ERROR')]
+        # Keep dimension/respawn/change related lines plus the tail.
+        important = [l for l in pkt_lines if 'change_dimension' in l.lower() or 'respawn' in l.lower() or 'player_action' in l.lower() or 'start_game' in l.lower() or 'CLIENT_SEND_ERROR' in l]
         tail2 = pkt_lines[-12:]
-        for i in range(0, len(tail2), 4):
-            chunk = ' || '.join(tail2[i:i+4])
+        seen = set()
+        merged = []
+        for l in important + tail2:
+            if l not in seen:
+                seen.add(l); merged.append(l)
+        for i in range(0, min(len(merged), 24), 4):
+            chunk = ' || '.join(merged[i:i+4])
             _emit_error('CLIENT-PKT: ' + chunk)
     if server:
         interesting = []
@@ -299,12 +306,27 @@ try:
                 break
             time.sleep(0.2)
         if not found:
+            # Capture server-side position for Java/Bedrock correlation (diagnostic only).
+            server_pos = None
+            pos_cursor = len(server.lines)
+            try:
+                server.command('data get entity HauteurBot Pos')
+                server.wait(lambda line: 'HauteurBot has the following entity data' in line or 'No entity was found' in line, 10, pos_cursor,
+                            label=f'server position query for {target_name}')
+                for line in server.lines[pos_cursor:]:
+                    m = re.search(r'\[(-?[0-9.]+)d?, (-?[0-9.]+)d?, (-?[0-9.]+)d?\]', line)
+                    if m:
+                        server_pos = (float(m.group(1)), float(m.group(2)), float(m.group(3)))
+                        break
+            except Exception:
+                pass
             last = []
             for line in client.lines[client_cursor:]:
                 pkt = parse_move_player(line)
                 if pkt:
                     last.append(f"y={pkt['y']:.2f} x={pkt['x']:.2f} z={pkt['z']:.2f} m={pkt.get('mode')} dy={pkt['y']-(y+PLAYER_EYE):.2f}")
-            raise RuntimeError(f'No coherent client teleport for {target_name}; want x={x+0.5:.1f} z={z+0.5:.1f} realY={y}; moves={last[-4:]}')
+            server_pos_s = f' serverPos={server_pos[0]:.2f},{server_pos[1]:.2f},{server_pos[2]:.2f}' if server_pos else ' serverPos=?'
+            raise RuntimeError(f'No coherent client teleport for {target_name}; want x={x+0.5:.1f} z={z+0.5:.1f} realY={y}; moves={last[-8:]}{server_pos_s}')
         if expect_window_switch:
             server.wait(lambda line: '[Hauteur]' in line and 'height window' in line, 45, server_cursor,
                         label=f'window switch at y={y}')
@@ -322,9 +344,11 @@ try:
         raise AssertionError('Unexpected window switch in vanilla Overworld at Y=100')
 
     # Dimension transitions: Nether and End must remain coherent.
-    cursor, _ = teleport_coherent(server, client, 'minecraft:the_nether', 0, 100, 0,
+    # Use non-zero X/Z to catch coordinate-loss regressions (the old 0,100,0 target
+    # masked an X/Z reset to 0.5 on dimension change).
+    cursor, _ = teleport_coherent(server, client, 'minecraft:the_nether', 10, 100, 10,
                                   after=cursor, expect_dimension_reset=True, label='nether y=100')
-    cursor, _ = teleport_coherent(server, client, 'minecraft:the_end', 0, 100, 0,
+    cursor, _ = teleport_coherent(server, client, 'minecraft:the_end', 10, 100, 10,
                                   after=cursor, expect_dimension_reset=True, label='end y=100')
 
     if WINDOW_SWITCH:
@@ -369,7 +393,7 @@ try:
                                           after=cursor, expect_dimension_reset=True,
                                           label=f'end->overworld after window switch #{i+1}')
             # Back to End and force a window switch before returning again.
-            cursor, _ = teleport_coherent(server, client, 'minecraft:the_end', 0, 100, 0,
+            cursor, _ = teleport_coherent(server, client, 'minecraft:the_end', 10, 100, 10,
                                           after=cursor, expect_dimension_reset=True,
                                           label=f'return to end y=100 #{i+1}')
             cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
@@ -390,7 +414,7 @@ try:
             cursor, _ = teleport_coherent(server, client, 'minecraft:overworld', 10, 100, 10,
                                           after=cursor, expect_dimension_reset=True,
                                           label=f'end->overworld safe #{i+1}')
-            cursor, _ = teleport_coherent(server, client, 'minecraft:the_end', 0, 100, 0,
+            cursor, _ = teleport_coherent(server, client, 'minecraft:the_end', 10, 100, 10,
                                           after=cursor, expect_dimension_reset=True,
                                           label=f'return to end y=100 safe #{i+1}')
         cursor, _ = teleport_coherent(server, client, 'minecraft:overworld', 10, 100, 10,
@@ -410,7 +434,7 @@ try:
     cursor = teleport(server, client, 'minecraft:overworld', 10, 100, 10, 101.62,
                       expect_dimension_reset=True)
     # Reconnect sanity.
-    cursor, _ = teleport_coherent(server, client, 'minecraft:the_end', 0, 100, 0,
+    cursor, _ = teleport_coherent(server, client, 'minecraft:the_end', 10, 100, 10,
                                   after=cursor, expect_dimension_reset=True, label='reconnect end y=100')
     if WINDOW_SWITCH:
         cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
@@ -460,6 +484,13 @@ except Exception as e:
     for i in range(0, min(len(tb), 1600), 800):
         _emit_error('TRACE: ' + tb[i:i+800])
     _dump_server_diagnostics(server, client)
+    # Also fail on Hauteur runtime errors even if the scenario failed for another reason.
+    try:
+        if server:
+            assert_no_server_error(server)
+    except AssertionError as ae:
+        _emit_error(f'HAUTEUR ERROR: {ae}')
+        raise
     raise
 finally:
     if client:

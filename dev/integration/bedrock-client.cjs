@@ -46,16 +46,25 @@ client.on('packet', (packet) => {
     log({ type: 'packet', name, runtime_entity_id: runtimeEntityIdStr, position: p.player_position, dimension: p.dimension })
     return
   }
-  // Dimension change: Geyser sends ChangeDimensionPacket then PlayerActionPacket DIMENSION_CHANGE_SUCCESS.
-  // The Bedrock client is expected to respond with a PlayerActionPacket dimension_change_ack after loading
-  // (Geyser's BedrockPlayerActionTranslator handles DIMENSION_CHANGE_SUCCESS from the client).
+  // Dimension change: Geyser sends ChangeDimensionPacket, then (after empty chunks)
+  // a PlayerActionPacket with action=dimension_change_ack (DIMENSION_CHANGE_SUCCESS, wire 14).
+  // The real Bedrock client responds to that server PlayerActionPacket with the same ack.
+  // Geyser's BedrockPlayerActionTranslator then sends PlayStatus.PLAYER_SPAWN.
+  // Do NOT ack on change_dimension itself: that is too early (before empty chunks / server's
+  // DIMENSION_CHANGE_SUCCESS) and causes premature PLAYER_SPAWN (wrong trigger vs Geyser source).
   if (name === 'change_dimension') {
+    log({ type: 'packet', name, params: p })
+    console.log('PACKET', name, JSON.stringify(p, (_, v) => typeof v === 'bigint' ? v.toString() : v))
+    return
+  }
+  // Geyser sends player_action DIMENSION_CHANGE_SUCCESS to the client; reply with the same ack.
+  if (name === 'player_action' && p && (p.action === 'dimension_change_ack' || p.action === 'dimension_change_success' || p.action === 14)) {
     log({ type: 'packet', name, params: p })
     console.log('PACKET', name, JSON.stringify(p, (_, v) => typeof v === 'bigint' ? v.toString() : v))
     if (runtimeEntityId !== null && runtimeEntityId !== undefined) {
       queueSafe('player_action', {
         runtime_entity_id: runtimeEntityId,
-        action: 'dimension_change_ack',
+        action: p.action, // echo the action name the protocol uses
         position: { x: 0, y: 0, z: 0 },
         result_position: { x: 0, y: 0, z: 0 },
         face: 0
@@ -76,7 +85,7 @@ client.on('packet', (packet) => {
   }
   const interesting = ['start_game', 'change_dimension', 'move_player', 'level_chunk', 'disconnect',
     'update_block', 'block_entity_data', 'network_chunk_publisher_update', 'respawn', 'set_player_game_type',
-    'add_player', 'set_entity_data'].includes(name)
+    'add_player', 'set_entity_data', 'player_action', 'play_status'].includes(name)
     || name.includes('entity') || name.includes('actor') || name.includes('block') || name.includes('chunk')
   if (!interesting) return
 
@@ -88,7 +97,7 @@ client.on('packet', (packet) => {
   // Keep the old text line format for the existing grep/wait checks.
   if (['change_dimension', 'move_player', 'disconnect', 'update_block', 'add_entity', 'add_actor',
        'move_entity', 'move_entity_delta', 'move_actor_absolute', 'move_actor_delta', 'set_entity_motion',
-       'remove_entity', 'remove_actor', 'block_entity_data'].includes(name)) {
+       'remove_entity', 'remove_actor', 'block_entity_data', 'player_action', 'play_status'].includes(name)) {
     console.log('PACKET', name, JSON.stringify(p, (_, v) => typeof v === 'bigint' ? v.toString() : v))
   }
 })

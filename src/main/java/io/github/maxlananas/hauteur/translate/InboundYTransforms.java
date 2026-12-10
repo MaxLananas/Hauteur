@@ -137,10 +137,15 @@ public final class InboundYTransforms {
         }
         if (packet instanceof ClientboundSetDefaultSpawnPositionPacket p) {
             GlobalPos gp = p.getGlobalPos();
-            if (gp == null || gp.getPosition() == null || gp.getDimension() == null) {
+            if (gp == null) {
                 return packet;
             }
-            return p.withGlobalPos(new GlobalPos(gp.getDimension(), shift(gp.getPosition(), offset)));
+            Vector3i pos = globalPosPosition(gp);
+            net.kyori.adventure.key.Key dimension = globalPosDimension(gp);
+            if (pos == null || dimension == null) {
+                return packet;
+            }
+            return p.withGlobalPos(new GlobalPos(dimension, shift(pos, offset)));
         }
         if (packet instanceof ClientboundDamageEventPacket p) {
             // The source position is absolute (the place the hit came from). Absent when the source has none.
@@ -181,5 +186,31 @@ public final class InboundYTransforms {
 
     private static BlockChangeEntry shiftEntry(BlockChangeEntry entry, int offset) {
         return new BlockChangeEntry(shift(entry.getPosition(), offset), entry.getBlock());
+    }
+
+    static Vector3i globalPosPosition(Object gp) {
+        try {
+            return ((GlobalPos) gp).getPosition();
+        } catch (NoSuchMethodError | ClassCastException e) {
+            try {
+                return (Vector3i) gp.getClass().getMethod("position").invoke(gp);
+            } catch (Throwable t) {
+                t.addSuppressed(e);
+                throw new RuntimeException("Cannot read GlobalPos.position (incompatible MCProtocolLib on runtime)", t);
+            }
+        }
+    }
+
+    static net.kyori.adventure.key.Key globalPosDimension(Object gp) {
+        try {
+            return ((GlobalPos) gp).getDimension();
+        } catch (NoSuchMethodError | ClassCastException e) {
+            try {
+                return (net.kyori.adventure.key.Key) gp.getClass().getMethod("dimension").invoke(gp);
+            } catch (Throwable t) {
+                t.addSuppressed(e);
+                throw new RuntimeException("Cannot read GlobalPos.dimension (incompatible MCProtocolLib on runtime)", t);
+            }
+        }
     }
 }
