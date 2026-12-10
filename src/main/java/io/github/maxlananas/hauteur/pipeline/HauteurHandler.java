@@ -440,9 +440,11 @@ public final class HauteurHandler extends ChannelDuplexHandler {
             String player = session.hasPlayerEntity() ? (session.playerPosition().getX() + "," + session.playerPosition().getY() + "," + session.playerPosition().getZ()) : "na";
             String posDetail = "";
             if (packet instanceof ClientboundPlayerPositionPacket p) {
-                posDetail = " x=" + p.getPosition().getX() + " z=" + p.getPosition().getZ() + " id=" + p.getId();
+                posDetail = " x=" + p.getPosition().getX() + " z=" + p.getPosition().getZ() + " id=" + p.getId()
+                    + " rel=" + p.getRelatives();
             } else if (packet instanceof ClientboundTeleportEntityPacket p) {
-                posDetail = " x=" + p.getPosition().getX() + " z=" + p.getPosition().getZ() + " id=" + p.getId();
+                posDetail = " x=" + p.getPosition().getX() + " z=" + p.getPosition().getZ() + " id=" + p.getId()
+                    + " rel=" + p.getRelatives();
             } else if (packet instanceof ClientboundEntityPositionSyncPacket p) {
                 Vector3d ep = p.getEndPosition();
                 if (ep == null && p.getSteps() != null && !p.getSteps().isEmpty()) ep = p.getSteps().get(p.getSteps().size() - 1).position();
