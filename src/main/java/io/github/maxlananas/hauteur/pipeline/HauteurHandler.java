@@ -324,7 +324,7 @@ public final class HauteurHandler extends ChannelDuplexHandler {
                     int queued = pendingWorldPackets.size();
                     worldBarrier = false;
                     while (!worldBarrier && !pendingWorldPackets.isEmpty()) {
-                        MinecraftPacket queuedPacket = pendingWorldPackets.removeFirst();
+                        Object queuedPacket = pendingWorldPackets.removeFirst();
                         try {
                             channelRead(ctx, queuedPacket);
                         } catch (Throwable t) {
@@ -1037,7 +1037,7 @@ public final class HauteurHandler extends ChannelDuplexHandler {
     }
 
     /** Short packet name for the watch log: {@code ClientboundLevelChunkWithLightPacket} becomes {@code LevelChunkWithLight}. */
-    private static String shortName(MinecraftPacket packet) {
+    private static String shortName(Object packet) {
         String n = packet.getClass().getSimpleName();
         if (n.endsWith("Packet")) {
             n = n.substring(0, n.length() - "Packet".length());
