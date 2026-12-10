@@ -410,7 +410,7 @@ public final class HauteurHandler extends ChannelDuplexHandler {
         } catch (Throwable t) {
             // Never forward an unshifted packet while a window offset is active: that would corrupt
             // the client's coordinate frame. Drop and log instead.
-            diagnostics.warn("inbound transform failed for " + shortName(packet) + " (dropped, offset=" + offset + ")", t);
+            logger.error("[Hauteur] inbound transform failed for " + shortName(packet) + " (dropped, offset=" + offset + ")", t);
         }
     }
 
