@@ -140,12 +140,15 @@ public final class InboundYTransforms {
             if (gp == null) {
                 return packet;
             }
+            logGlobalPosAbiOnce(gp);
             Vector3i pos = globalPosPosition(gp);
             net.kyori.adventure.key.Key dimension = globalPosDimension(gp);
             if (pos == null || dimension == null) {
                 return packet;
             }
-            return p.withGlobalPos(makeGlobalPos(gp, dimension, shift(pos, offset)));
+            GlobalPos rebuilt = makeGlobalPos(gp, dimension, shift(pos, offset));
+            logGlobalPosRebuildOnce(gp, rebuilt);
+            return p.withGlobalPos(rebuilt);
         }
         if (packet instanceof ClientboundDamageEventPacket p) {
             // The source position is absolute (the place the hit came from). Absent when the source has none.
@@ -238,6 +241,56 @@ public final class InboundYTransforms {
     }
 
     private static final Object COERCE_FAIL = new Object();
+
+    private static volatile boolean globalPosAbiLogged;
+    private static volatile boolean globalPosRebuildLogged;
+
+    static void logGlobalPosAbiOnce(Object gp) {
+        if (globalPosAbiLogged || gp == null) return;
+        globalPosAbiLogged = true;
+        try {
+            StringBuilder sb = new StringBuilder("[Hauteur] GlobalPos ABI:");
+            sb.append(" class=").append(gp.getClass().getName());
+            for (java.lang.reflect.Constructor<?> c : gp.getClass().getConstructors()) {
+                sb.append(" ctor=").append(c.toGenericString());
+            }
+            for (String mname : new String[]{"getDimension", "dimension", "getPosition", "position", "getX", "getY", "getZ"}) {
+                try {
+                    sb.append(" method=").append(gp.getClass().getMethod(mname).toGenericString());
+                } catch (NoSuchMethodException ignored) {
+                }
+            }
+            try {
+                Object d = gp.getClass().getMethod("getDimension").invoke(gp);
+                sb.append(" getDimension()=>").append(d == null ? "null" : (d.getClass().getName() + ":" + d));
+            } catch (Throwable t) {
+                sb.append(" getDimension()=>ERR:").append(t.getClass().getName());
+            }
+            try {
+                Object p = gp.getClass().getMethod("getPosition").invoke(gp);
+                sb.append(" getPosition()=>").append(p == null ? "null" : (p.getClass().getName() + ":" + p));
+            } catch (Throwable t) {
+                sb.append(" getPosition()=>ERR:").append(t.getClass().getName());
+            }
+            System.out.println(sb.toString());
+        } catch (Throwable t) {
+            System.out.println("[Hauteur] GlobalPos ABI: log failed: " + t);
+        }
+    }
+
+    static void logGlobalPosRebuildOnce(Object original, Object rebuilt) {
+        if (globalPosRebuildLogged || rebuilt == null) return;
+        globalPosRebuildLogged = true;
+        try {
+            StringBuilder sb = new StringBuilder("[Hauteur] GlobalPos rebuild:");
+            sb.append(" originalClass=").append(original.getClass().getName());
+            sb.append(" rebuiltClass=").append(rebuilt.getClass().getName());
+            sb.append(" rebuilt=").append(rebuilt);
+            System.out.println(sb.toString());
+        } catch (Throwable t) {
+            System.out.println("[Hauteur] GlobalPos rebuild: log failed: " + t);
+        }
+    }
 
     private static Object coerceDimensionArg(Class<?> paramType, Object rawDimension, net.kyori.adventure.key.Key dimensionKey) {
         if (rawDimension != null && paramType.isInstance(rawDimension)) {

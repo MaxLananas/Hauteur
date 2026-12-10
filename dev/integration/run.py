@@ -210,6 +210,14 @@ def _dump_server_diagnostics(server, client=None):
         for i in range(0, min(len(gpos[-12:]), 12), 3):
             chunk = ' || '.join(gpos[-12:][i:i+3])
             _emit_error('GEYSER-POS: ' + chunk)
+        gpabi = [l.rstrip() for l in server.lines if 'GlobalPos ABI' in l or 'GlobalPos rebuild' in l]
+        for l in gpabi[-6:]:
+            _emit_error('GLOBALPOS-ABI: ' + l[:900])
+        abi_path = root / 'geyser-runtime-abi.txt'
+        if abi_path.exists():
+            for l in abi_path.read_text(errors='replace').splitlines():
+                if any(k in l for k in ('GLOBALPOS_ENTRIES', 'ctor', 'method', 'getDimension', 'getPosition', 'class org.geysermc', 'geyser_jar_sha256')):
+                    _emit_error('RUNTIME-ABI: ' + l[:900])
 
 ITEST_MODE = os.environ.get('ITEST_MODE', 'full')  # full | no_hauteur | no_window_switch
 NO_HAUTEUR = ITEST_MODE == 'no_hauteur'
@@ -477,6 +485,18 @@ try:
         if server.has(lambda line: 'could not wrap the platform world manager' in line):
             raise AssertionError('World manager wrapper failed after reload')
 
+    # Always emit GlobalPos ABI evidence (requested: signature actually used/rebuilt, not just no-crash).
+    if server:
+        for line in server.lines:
+            ll = line.lower()
+            if 'globalpos abi' in ll or 'globalpos rebuild' in ll:
+                one = line.rstrip().replace('%','%25').replace('\r','%0D').replace('\n','%0A')[:900]
+                print(f'::notice title=GlobalPos ABI::{one}', flush=True)
+    abi_path = root / 'geyser-runtime-abi.txt'
+    if abi_path.exists():
+        for l in abi_path.read_text(errors='replace').splitlines()[:120]:
+            if l.strip():
+                print('RUNTIME_ABI ' + l[:500], flush=True)
     assert_no_server_error(server)
     if WINDOW_SWITCH:
         print('PROBE COMPLETE (full): wrapper installed, Nullscape enabled, overworld/nether/end teleports ok, '

@@ -82,6 +82,42 @@ jobs:
         # job log is not, so a red run can be diagnosed without the raw log stream.
         if: always()
         run: python3 dev/verify/surefire_summary.py --annotate target/surefire-reports
+      - name: Dependency coordinates (compile-time Geyser/MCProtocolLib)
+        if: always()
+        run: |
+          set +e
+          ./mvnw -B -ntp dependency:tree -Dincludes=org.geysermc.geyser:core,org.geysermc.geyser:api,org.geysermc.mcprotocollib:protocol,org.cloudburstmc.protocol:bedrock-connection 2>/dev/null | tee "$RUNNER_TEMP/dep-tree.txt" | tail -120
+          echo "===" 
+          ./mvnw -B -ntp help:evaluate -Dexpression=project.dependencies -q -DforceStdout 2>/dev/null | tail -60 || true
+          echo "===" 
+          grep -E "mcprotocollib|geyser|cloudburstmc\\.protocol" "$RUNNER_TEMP/dep-tree.txt" 2>/dev/null | while IFS= read -r line; do
+            printf '::notice title=compile-dep::%s\n' "$(printf '%s' "$line" | tr -d '\r' | sed 's/%/%25/g')"
+          done
+          # Capture resolved MCProtocolLib jar manifest/signature if present locally.
+          python3 - <<'PYDEP'
+          import glob, os, zipfile, hashlib, json
+          home = os.path.expanduser('~')
+          candidates = []
+          for pat in [home + '/.m2/repository/org/geysermc/mcprotocollib/protocol/*/protocol-*.jar',
+                      home + '/.m2/repository/org/geysermc/geyser/core/*/core-*.jar']:
+              candidates.extend(glob.glob(pat))
+          for p in sorted(set(candidates)):
+              h = hashlib.sha256(open(p,'rb').read()).hexdigest()
+              print('DEP_JAR ' + p + ' sha256=' + h)
+              try:
+                  with zipfile.ZipFile(p) as z:
+                      if 'META-INF/MANIFEST.MF' in z.namelist():
+                          mf = z.read('META-INF/MANIFEST.MF').decode('utf-8', errors='replace')
+                          for line in mf.splitlines():
+                              if any(k in line.lower() for k in ['implementation', 'build', 'git', 'version', 'commit']):
+                                  print('  MANIFEST: ' + line.strip()[:300])
+                      # Look for GlobalPos
+                      gps = [n for n in z.namelist() if n.endswith('GlobalPos.class')]
+                      for g in gps[:5]:
+                          print('  GLOBALPOS: ' + g)
+              except Exception as e:
+                  print('  ERROR: ' + str(e))
+          PYDEP
       - name: Upload extension jar
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

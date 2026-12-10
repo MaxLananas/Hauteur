@@ -23,6 +23,50 @@ printf 'geyser project=geyser version=2.12.2 build=%s time=%s sha256=%s commit=%
 printf '%s\n' "$geyser_api" > "$ITEST_DIR/geyser-build.json" || true
 curl -fsSL 'https://download.geysermc.org/v2/projects/geyser/versions/2.12.2/builds/latest/downloads/spigot' -o "$ITEST_DIR/plugins/Geyser-Spigot.jar"
 echo "$geyser_sha  $ITEST_DIR/plugins/Geyser-Spigot.jar" | sha256sum -c -
+# Record runtime ABI/signature evidence for GlobalPos (compile vs runtime mismatch investigation).
+python3 - <<'PYABI' "$ITEST_DIR/plugins/Geyser-Spigot.jar" "$ITEST_DIR/geyser-runtime-abi.txt"
+import hashlib, json, os, subprocess, sys, zipfile
+jar, out = sys.argv[1], sys.argv[2]
+lines = []
+lines.append('geyser_jar_sha256=' + hashlib.sha256(open(jar,'rb').read()).hexdigest())
+with zipfile.ZipFile(jar) as z:
+    names = z.namelist()
+    for meta in ('plugin.yml', 'extension.yml', 'geyser-plugin.yml', 'META-INF/MANIFEST.MF'):
+        if meta in names:
+            lines.append('--- ' + meta + ' ---')
+            lines.append(z.read(meta).decode('utf-8', errors='replace')[:4000])
+    globalpos = [n for n in names if n.endswith('GlobalPos.class') or n.endswith('GlobalPos.java')]
+    lines.append('GLOBALPOS_ENTRIES=' + json.dumps(globalpos))
+    # Dump class bytes for javap if available.
+    for entry in globalpos:
+        tmp = os.path.join(os.path.dirname(out), os.path.basename(entry))
+        with open(tmp, 'wb') as f:
+            f.write(z.read(entry))
+        for args in (['javap', '-private', '-p', '-cp', jar, entry[:-6].replace('/', '.')], ['javap', '-private', '-p', tmp]):
+            try:
+                r = subprocess.run(args, capture_output=True, text=True, timeout=30)
+                if r.returncode == 0 and r.stdout.strip():
+                    lines.append('--- javap ' + ' '.join(args) + ' ---')
+                    lines.append(r.stdout[:8000])
+                    break
+                else:
+                    lines.append('--- javap failed ' + ' '.join(args) + ' rc=' + str(r.returncode) + ' ---')
+                    lines.append((r.stdout + '\n' + r.stderr)[:2000])
+            except Exception as e:
+                lines.append('--- javap error ' + str(e) + ' ---')
+    # Also look for MCProtocolLib version markers
+    mcp_markers = [n for n in names if 'mcprotocollib' in n.lower() and (n.endswith('.properties') or n.endswith('.json') or n.endswith('pom.xml') or n.endswith('MANIFEST.MF'))]
+    lines.append('MCPROTOCOLLIB_MARKERS=' + json.dumps(mcp_markers[:50]))
+open(out, 'w').write('\n'.join(lines) + '\n')
+print('GEYSER_RUNTIME_ABI_RECORDED ' + out)
+# Print key lines to stdout for annotations/probe.
+for l in lines:
+    if ('GLOBALPOS_ENTRIES=' in l or 'MCPROTOCOLLIB_MARKERS=' in l or l.startswith('geyser_jar_sha256=')
+            or 'GlobalPos' in l or 'getDimension' in l or 'getPosition' in l or ' ctor ' in l or 'public ' in l):
+        print('ABI: ' + l[:500])
+        msg = l[:500].replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+        print('::notice title=runtime-abi::' + msg)
+PYABI
 if [ "${ITEST_MODE:-full}" != "no_hauteur" ] && [ "${ITEST_NO_HAUTEUR:-0}" != "1" ]; then
   cp target/hauteur-2.0.0.jar "$ITEST_DIR/plugins/Geyser-Spigot/extensions/hauteur.jar"
 fi
