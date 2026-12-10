@@ -150,8 +150,8 @@ def assert_no_server_error(server):
             raise AssertionError(f'world manager install failure in server log: {line.strip()}')
         if 'too many packets while waiting for dimension setup' in line:
             raise AssertionError(f'dimension setup failure in server log: {line.strip()}')
-        if '[hauteur]' in line and 'ERROR' in line.upper() and 'could not' in lower:
-            # Allow the known benign cases? none expected in this controlled test.
+        if '[hauteur]' in lower and ('could not' in lower or 'nosuchmethoderror' in lower
+                                     or 'noclassdeffounderror' in lower or 'classcastexception' in lower):
             raise AssertionError(f'Hauteur error in server log: {line.strip()}')
 
 
@@ -205,6 +205,11 @@ WINDOW_SWITCH = ITEST_MODE not in ('no_hauteur', 'no_window_switch')
 
 server = client = None
 try:
+    # Print pinned versions for the run record.
+    for name in ['paper-version.txt', 'geyser-build.txt', 'nullscape-version.txt', 'bedrock-protocol-version.txt', 'bedrock-protocol-version-installed.txt']:
+        p = root / name
+        if p.exists():
+            print('VERSION ' + p.read_text().strip())
     # First boot creates Geyser config.
     server = Process('server-first', ['java', '-Xms512M', '-Xmx2G', '-jar', 'paper.jar', 'nogui'], root)
     server.wait(lambda line: 'Done (' in line and 'For help' in line, 300, label='first boot')

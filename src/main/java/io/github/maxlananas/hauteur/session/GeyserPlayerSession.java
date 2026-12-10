@@ -102,7 +102,31 @@ public final class GeyserPlayerSession implements PlayerSession {
         }
         try {
             Entity player = session.getPlayerEntity();
-            java.util.Collection<Entity> values = session.getEntityCache().getEntitiesUnsafe().values();
+            Object cache = session.getEntityCache();
+            java.util.Collection<Entity> values = null;
+            ReflectiveOperationException firstErr = null;
+            try {
+                // Geyser 2.12.2 builds differ: avoid a direct link to getEntitiesUnsafe() (NoSuchMethodError on some builds).
+                java.lang.reflect.Method m = cache.getClass().getMethod("getEntitiesUnsafe");
+                Object map = m.invoke(cache);
+                values = (java.util.Collection<Entity>) map.getClass().getMethod("values").invoke(map);
+            } catch (ReflectiveOperationException e) {
+                firstErr = e;
+            }
+            if (values == null) {
+                try {
+                    java.lang.reflect.Method m = cache.getClass().getMethod("getEntities");
+                    Object r = m.invoke(cache);
+                    if (r instanceof java.util.Map<?, ?> map) {
+                        values = (java.util.Collection<Entity>) map.values();
+                    } else {
+                        values = (java.util.Collection<Entity>) r;
+                    }
+                } catch (ReflectiveOperationException e) {
+                    if (firstErr != null) e.addSuppressed(firstErr);
+                    throw e;
+                }
+            }
             // Copy: entity cache is not owned by this handler and may be mutated during iteration.
             java.util.List<Entity> entities = new java.util.ArrayList<>(values);
             for (Entity entity : entities) {
