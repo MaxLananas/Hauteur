@@ -15,6 +15,10 @@ on:
         description: 'Integration probe mode: full, no_hauteur, no_window_switch'
         type: string
         default: 'full'
+      confirm_teleports:
+        description: 'Send PlayerAuthInput to confirm teleports (1) or reproduce stale-unconfirmed bug (0)'
+        type: string
+        default: '1'
       geyser_drift:
         description: 'Rebuild against the newest Geyser snapshot (drift probe)'
         type: boolean
@@ -148,6 +152,7 @@ jobs:
         env:
           ITEST_DIR: ${{ runner.temp }}/hauteur-integration
           ITEST_MODE: ${{ inputs.integration_mode || 'full' }}
+          ITEST_CONFIRM_TELEPORTS: ${{ inputs.confirm_teleports || '1' }}
         run: |
           set -euo pipefail
           set +e

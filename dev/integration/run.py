@@ -77,7 +77,10 @@ def wait_server_ready(server, expect_hauteur=True):
 
 
 def start_client(name='client'):
-    env = {'ITEST_CLIENT_LOG': str(log_dir / f'{name}-packets.jsonl')}
+    env = {
+        'ITEST_CLIENT_LOG': str(log_dir / f'{name}-packets.jsonl'),
+        'ITEST_CONFIRM_TELEPORTS': os.environ.get('ITEST_CONFIRM_TELEPORTS', '1'),
+    }
     return Process(name, ['node', str(root / 'bedrock-client.cjs')], root, env=env)
 
 
@@ -266,12 +269,14 @@ try:
     server.command('gamemode creative HauteurBot')
     time.sleep(2)
 
+    confirm_teleports = os.environ.get('ITEST_CONFIRM_TELEPORTS', '1') != '0'
     if NO_HAUTEUR:
         print('MODE: no_hauteur control (Hauteur extension not installed)')
     elif not WINDOW_SWITCH:
         print('MODE: no_window_switch control (Hauteur installed, no window-switch scenario)')
     else:
         print('MODE: full (Hauteur installed, window-switch scenario)')
+    print('CONFIRM_TELEPORTS: ' + ('1' if confirm_teleports else '0'))
     if not NO_HAUTEUR:
         # Problem 1 regression: the world-manager wrapper must be installed. The old code failed when the
         # Spigot bootstrap had not published the world manager yet at post-init. Session init/join is the

@@ -4,6 +4,7 @@ const fs = require('fs')
 const bedrock = require('bedrock-protocol')
 
 const out = fs.createWriteStream(process.env.ITEST_CLIENT_LOG || 'client-packets.jsonl', { flags: 'a' })
+const CONFIRM_TELEPORTS = process.env.ITEST_CONFIRM_TELEPORTS !== '0'
 const client = bedrock.createClient({
   host: '127.0.0.1',
   port: 19132,
@@ -82,6 +83,52 @@ client.on('packet', (packet) => {
       runtime_entity_id: p.runtime_entity_id ?? runtimeEntityId ?? 0
     })
     return
+  }
+  // Confirm server teleports so Geyser can clear unconfirmedTeleport.
+  // Geyser BedrockMovePlayer.translate() (PlayerAuthInput path) does:
+  //   if (session.getUnconfirmedTeleport() != null) {
+  //     session.confirmTeleport(packet.getPosition().down(VanillaEntities.PLAYER_ENTITY_OFFSET));
+  //     return;
+  //   }
+  // confirmTeleport() clears only when reported position matches TeleportCache.adjustedPosition
+  // (tolerance 0.1). SessionPlayerEntity.bedrockPosition() returns
+  // unconfirmedTeleport.adjustedPosition.up(getOffset()) while pending; the move_player packet
+  // we receive carries that same bedrock position. Echoing it as PlayerAuthInput.position makes
+  // down(PLAYER_ENTITY_OFFSET) match adjustedPosition and clears the stale teleport.
+  // Without this, stale unconfirmedTeleport leaks across dimension changes (Bug B/A symptom).
+  // Geyser 2.12.2 handles movement via PlayerAuthInput (no BedrockMovePlayer packet translator).
+  if (CONFIRM_TELEPORTS && name === 'move_player' && p && (p.mode === 'teleport' || p.mode === 'reset')) {
+    const rid = p.runtime_id ?? p.runtime_entity_id
+    const myRid = runtimeEntityId
+    if (myRid === null || myRid === undefined || String(rid) === String(myRid)) {
+      const pos = p.position || { x: 0, y: 0, z: 0 }
+      const pitch = Number(p.pitch ?? 0)
+      const yaw = Number(p.yaw ?? 0)
+      const headYaw = Number(p.head_yaw ?? yaw)
+      const tick = BigInt(p.tick ?? 0)
+      queueSafe('player_auth_input', {
+        pitch,
+        yaw,
+        position: pos,
+        move_vector: { x: 0, z: 0 },
+        head_yaw: headYaw,
+        input_data: [],
+        input_mode: 'mouse',
+        play_mode: 'normal',
+        interaction_model: 'crosshair',
+        interact_rotation: { x: 0, z: 0 },
+        tick,
+        delta: { x: 0, y: 0, z: 0 },
+        transaction: null,
+        item_stack_request: null,
+        block_action: null,
+        vehicle_rotation: null,
+        predicted_vehicle: null,
+        analogue_move_vector: { x: 0, z: 0 },
+        camera_orientation: { x: pitch, y: yaw, z: 0 },
+        raw_move_vector: { x: 0, z: 0 }
+      })
+    }
   }
   const interesting = ['start_game', 'change_dimension', 'move_player', 'level_chunk', 'disconnect',
     'update_block', 'block_entity_data', 'network_chunk_publisher_update', 'respawn', 'set_player_game_type',
