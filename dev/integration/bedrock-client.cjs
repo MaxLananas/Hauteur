@@ -91,43 +91,52 @@ client.on('packet', (packet) => {
   //     return;
   //   }
   // confirmTeleport() clears only when reported position matches TeleportCache.adjustedPosition
-  // (tolerance 0.1). SessionPlayerEntity.bedrockPosition() returns
-  // unconfirmedTeleport.adjustedPosition.up(getOffset()) while pending; the move_player packet
-  // we receive carries that same bedrock position. Echoing it as PlayerAuthInput.position makes
-  // down(PLAYER_ENTITY_OFFSET) match adjustedPosition and clears the stale teleport.
-  // Without this, stale unconfirmedTeleport leaks across dimension changes (Bug B/A symptom).
+  // (tolerance 0.1). The move_player packet carries the bedrock position; echoing it as
+  // PlayerAuthInput.position makes down(PLAYER_ENTITY_OFFSET) match adjustedPosition.
+  //
+  // IMPORTANT: a single auth input is not enough when a stale unconfirmedTeleport was already
+  // pending (Bug B/A): Geyser may send the stale position (because bedrockPosition() returns the
+  // pending teleport) then overwrite unconfirmedTeleport with the correct destination. The first
+  // auth input we send (at the stale position) will not match the new expected destination, but
+  // confirmTeleport() increments a counter and resends the correct teleport after
+  // RESEND_THRESHOLD (20) mismatched auth inputs. So we send a short burst to cross that
+  // threshold and then confirm the resent/correct teleport.
   // Geyser 2.12.2 handles movement via PlayerAuthInput (no BedrockMovePlayer packet translator).
   if (CONFIRM_TELEPORTS && name === 'move_player' && p && (p.mode === 'teleport' || p.mode === 'reset')) {
     const rid = p.runtime_id ?? p.runtime_entity_id
     const myRid = runtimeEntityId
     if (myRid === null || myRid === undefined || String(rid) === String(myRid)) {
-      const pos = p.position || { x: 0, y: 0, z: 0 }
-      const pitch = Number(p.pitch ?? 0)
-      const yaw = Number(p.yaw ?? 0)
-      const headYaw = Number(p.head_yaw ?? yaw)
-      const tick = BigInt(p.tick ?? 0)
-      queueSafe('player_auth_input', {
+      const tp = {
+        pos: p.position || { x: 0, y: 0, z: 0 },
+        pitch: Number(p.pitch ?? 0),
+        yaw: Number(p.yaw ?? 0),
+        headYaw: Number(p.head_yaw ?? p.yaw ?? 0),
+        tick: BigInt(p.tick ?? 0),
+      }
+      console.log('CLIENT_CONFIRM_TELEPORT move_player ' + p.mode + ' ' + JSON.stringify(tp.pos, (_, v) => typeof v === 'bigint' ? v.toString() : v) + ' tick=' + String(tp.tick))
+      startConfirmBurst(tp)
+    }
+  }
+  // Geyser may resend an unconfirmed teleport via MoveEntityAbsolutePacket (move_entity) for the
+  // local player (Entity.moveAbsoluteRaw() path). Treat it as a teleport confirmation target too.
+  if (CONFIRM_TELEPORTS && (name === 'move_entity' || name === 'move_entity_absolute' || name === 'move_actor_absolute') && p) {
+    const rid = p.runtime_entity_id ?? p.runtime_id
+    const myRid = runtimeEntityId
+    if (myRid !== null && myRid !== undefined && String(rid) === String(myRid) && p.position) {
+      // Rotation may be encoded as {pitch,yaw,head_yaw} or as {x,y,z} depending on protocol.
+      const rot = p.rotation || {}
+      const pitch = Number(rot.pitch ?? rot.x ?? 0)
+      const yaw = Number(rot.yaw ?? rot.y ?? 0)
+      const headYaw = Number(rot.head_yaw ?? rot.y ?? yaw)
+      const tp = {
+        pos: p.position,
         pitch,
         yaw,
-        position: pos,
-        move_vector: { x: 0, z: 0 },
-        head_yaw: headYaw,
-        input_data: [],
-        input_mode: 'mouse',
-        play_mode: 'normal',
-        interaction_model: 'crosshair',
-        interact_rotation: { x: 0, z: 0 },
-        tick,
-        delta: { x: 0, y: 0, z: 0 },
-        transaction: null,
-        item_stack_request: null,
-        block_action: null,
-        vehicle_rotation: null,
-        predicted_vehicle: null,
-        analogue_move_vector: { x: 0, z: 0 },
-        camera_orientation: { x: pitch, y: yaw, z: 0 },
-        raw_move_vector: { x: 0, z: 0 }
-      })
+        headYaw,
+        tick: BigInt(p.tick ?? 0),
+      }
+      console.log('CLIENT_CONFIRM_TELEPORT ' + name + ' ' + JSON.stringify(tp.pos, (_, v) => typeof v === 'bigint' ? v.toString() : v))
+      startConfirmBurst(tp)
     }
   }
   const interesting = ['start_game', 'change_dimension', 'move_player', 'level_chunk', 'disconnect',
@@ -148,6 +157,66 @@ client.on('packet', (packet) => {
     console.log('PACKET', name, JSON.stringify(p, (_, v) => typeof v === 'bigint' ? v.toString() : v))
   }
 })
+
+let _lastTeleport = null
+let _confirmBurstTimer = null
+let _confirmBurstCount = 0
+
+function sendAuthInputConfirm(tp, quiet) {
+  if (!tp) return
+  const params = {
+    pitch: tp.pitch,
+    yaw: tp.yaw,
+    position: tp.pos,
+    move_vector: { x: 0, z: 0 },
+    head_yaw: tp.headYaw,
+    input_data: [],
+    input_mode: 'mouse',
+    play_mode: 'normal',
+    interaction_model: 'crosshair',
+    interact_rotation: { x: 0, z: 0 },
+    tick: tp.tick,
+    delta: { x: 0, y: 0, z: 0 },
+    transaction: null,
+    item_stack_request: null,
+    block_action: null,
+    vehicle_rotation: null,
+    predicted_vehicle: null,
+    analogue_move_vector: { x: 0, z: 0 },
+    camera_orientation: { x: 0, y: 0, z: 0 },
+    raw_move_vector: { x: 0, z: 0 }
+  }
+  try {
+    client.queue('player_auth_input', params)
+    if (!quiet) {
+      console.log('CLIENT_SENT player_auth_input ' + JSON.stringify({ x: tp.pos.x, y: tp.pos.y, z: tp.pos.z, tick: String(tp.tick) }, (_, v) => typeof v === 'bigint' ? v.toString() : v))
+    }
+  } catch (e) {
+    console.error('CLIENT_SEND_ERROR player_auth_input ' + (e && e.stack || e))
+  }
+}
+
+function startConfirmBurst(tp) {
+  if (_confirmBurstTimer) clearInterval(_confirmBurstTimer)
+  _lastTeleport = tp
+  _confirmBurstCount = 0
+  const tickBase = BigInt(tp.tick ?? 0)
+  // Send immediately, then keep sending to cross Geyser's resend threshold (20 mismatched
+  // auth inputs trigger a resend of the actual unconfirmedTeleport) and to confirm whatever
+  // teleport Geyser resends (which may differ from the stale position we just received).
+  sendAuthInputConfirm({ ...tp, tick: tickBase }, false)
+  _confirmBurstTimer = setInterval(() => {
+    _confirmBurstCount++
+    if (!_lastTeleport || _confirmBurstCount > 80) { // ~4 seconds at 50ms
+      clearInterval(_confirmBurstTimer)
+      _confirmBurstTimer = null
+      return
+    }
+    // Log occasionally so the probe can prove auth inputs were sent.
+    const quiet = (_confirmBurstCount % 10) !== 0
+    sendAuthInputConfirm({ ..._lastTeleport, tick: tickBase + BigInt(_confirmBurstCount) }, quiet)
+  }, 50)
+}
 
 client.on('error', e => { console.error('CLIENT_ERROR', e.stack || e); process.exit(1) })
 client.on('disconnect', p => { console.error('CLIENT_DISCONNECT', JSON.stringify(p)); process.exit(1) })

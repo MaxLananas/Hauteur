@@ -171,9 +171,9 @@ def _dump_server_diagnostics(server, client=None):
         for i in range(0, len(tail), 4):
             chunk = ' || '.join(tail[i:i+4])
             _emit_error('CLIENT-MOVE: ' + chunk)
-        pkt_lines = [l.rstrip() for l in client.lines if l.startswith('PACKET') or 'dimension' in l.lower() or 'change_dimension' in l.lower() or l.startswith('CLIENT_SENT') or l.startswith('CLIENT_SEND_ERROR')]
+        pkt_lines = [l.rstrip() for l in client.lines if l.startswith('PACKET') or 'dimension' in l.lower() or 'change_dimension' in l.lower() or l.startswith('CLIENT_SENT') or l.startswith('CLIENT_SEND_ERROR') or l.startswith('CLIENT_CONFIRM')]
         # Keep dimension/respawn/change related lines plus the tail.
-        important = [l for l in pkt_lines if 'change_dimension' in l.lower() or 'respawn' in l.lower() or 'player_action' in l.lower() or 'start_game' in l.lower() or 'CLIENT_SEND_ERROR' in l]
+        important = [l for l in pkt_lines if 'change_dimension' in l.lower() or 'respawn' in l.lower() or 'player_action' in l.lower() or 'start_game' in l.lower() or 'CLIENT_SEND_ERROR' in l or l.startswith('CLIENT_CONFIRM') or 'CLIENT_SENT player_auth_input' in l]
         tail2 = pkt_lines[-12:]
         seen = set()
         merged = []
