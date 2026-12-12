@@ -679,9 +679,156 @@ try:
         if abs(boat_delta - 128.0) > 2.0:
             raise AssertionError(f'Boat rehome Y delta wrong after 350->120: before={boat_pos_before} after={boat_moved["position"]} deltaY={boat_delta} expected=+128')
         print(f'OK vehicle (boat) rehoused: rid={boat_rid} deltaY={boat_delta:.3f} pos={boat_moved["position"]}', flush=True)
-        # Restore to y=350 for the final return flow.
+
+        # Vehicle WITH PASSENGER (pig riding boat) — required category.
+        # Summon boat + pig at same position, mount pig on boat, then verify both rehoused on switch.
+        mount_cursor = len(client.lines)
+        server_cursor_before = len(server.lines)
+        server.command('execute in minecraft:the_end run summon minecraft:oak_boat 30 200 30 {NoGravity:1b,Invulnerable:1b}')
+        server.wait(lambda line: 'Summoned new' in line, 30, server_cursor_before, label='summon mount boat')
+        boat2_add = wait_entity_position(client, ['add_entity', 'add_actor'],
+                                         after=mount_cursor, runtime_id=None, seconds=30,
+                                         label='mount-boat add packet',
+                                         predicate=lambda n,p,rid,pos: (
+                                             rid is not None and pos is not None
+                                             and abs(pos[0] - 30.5) < 3.0 and abs(pos[2] - 30.5) < 3.0
+                                             and abs(pos[1] - 72.0) < 12.0))
+        server_cursor_before = len(server.lines)
+        pig2_cursor = len(client.lines)
+        server.command('execute in minecraft:the_end run summon minecraft:pig 30 200 30 {NoAI:1b,Silent:1b,Invulnerable:1b,Age:0}')
+        server.wait(lambda line: 'Summoned new' in line, 30, server_cursor_before, label='summon passenger pig')
+        pig2_add = wait_entity_position(client, ['add_entity', 'add_actor'],
+                                        after=pig2_cursor, runtime_id=None, seconds=30,
+                                        label='passenger pig add packet',
+                                        predicate=lambda n,p,rid,pos: (
+                                            rid is not None and str(rid) != str(boat2_add['runtime_id']) and pos is not None
+                                            and abs(pos[0] - 30.5) < 3.0 and abs(pos[2] - 30.5) < 3.0
+                                            and abs(pos[1] - 72.0) < 12.0))
+        server_cursor_before = len(server.lines)
+        server.command('execute in minecraft:the_end run ride @e[type=minecraft:pig,x=30,y=200,z=30,distance=..6,limit=1,sort=nearest] mount @e[type=minecraft:oak_boat,x=30,y=200,z=30,distance=..6,limit=1,sort=nearest]')
+        time.sleep(1)
+        # Confirm mount server-side (Passengers[0] exists on the boat).
+        server_cursor_before = len(server.lines)
+        server.command('execute in minecraft:the_end run execute as @e[type=minecraft:oak_boat,x=30,y=200,z=30,distance=..6,limit=1,sort=nearest] if data entity @s Passengers[0] run say HAUTEUR_MOUNT_OK')
+        server.wait(lambda line: 'HAUTEUR_MOUNT_OK' in line, 10, server_cursor_before, label='mount confirmed (Passengers[0])')
+        print('OK vehicle+passenger mount confirmed by server', flush=True)
+        # Switch 120 (offset 0) -> 350 (offset 128) to observe rehome for both mounted entities.
+        before_mount_switch = len(client.lines)
         cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
                           after=boat_moved['index'] + 1, expect_window_switch=True)
+        expected_boat2 = (boat2_add['position'][0], boat2_add['position'][1] - 128.0, boat2_add['position'][2])
+        expected_pig2 = (pig2_add['position'][0], pig2_add['position'][1] - 128.0, pig2_add['position'][2])
+        boat2_rid = boat2_add['runtime_id']
+        pig2_rid = pig2_add['runtime_id']
+        for label, rid in [('mount_boat', boat2_rid), ('passenger_pig', pig2_rid)]:
+            if str(rid) in (str(entity_rid), str(boat_rid)):
+                raise AssertionError(f'{label} runtime_id collides with previous test entity: rid={rid} entity_rid={entity_rid} boat_rid={boat_rid}')
+        if str(boat2_rid) == str(pig2_rid):
+            raise AssertionError(f'mount boat and passenger pig have same runtime_id: {boat2_rid}')
+        boat2_moved = None
+        pig2_moved = None
+        deadline = time.time() + 30
+        while time.time() < deadline and (boat2_moved is None or pig2_moved is None):
+            for idx in range(before_mount_switch, len(client.lines)):
+                line = client.lines[idx]
+                for name in ['move_entity', 'move_actor_absolute', 'move_entity_absolute']:
+                    pkt = parse_packet_line(line, name)
+                    if pkt is None:
+                        continue
+                    pos = extract_entity_position(pkt)
+                    rid = extract_entity_runtime_id(pkt)
+                    if pos is None or rid is None:
+                        continue
+                    near_boat2 = abs(pos[0]-expected_boat2[0]) < 3.0 and abs(pos[1]-expected_boat2[1]) < 3.0 and abs(pos[2]-expected_boat2[2]) < 3.0
+                    near_pig2 = abs(pos[0]-expected_pig2[0]) < 3.0 and abs(pos[1]-expected_pig2[1]) < 3.0 and abs(pos[2]-expected_pig2[2]) < 3.0
+                    # Prefer stable runtime_id identity; require position to match too.
+                    if boat2_moved is None and str(rid) == str(boat2_rid) and near_boat2:
+                        boat2_moved = {'index': idx, 'name': name, 'runtime_id': rid, 'position': pos, 'matched': 'rid'}
+                    if pig2_moved is None and str(rid) == str(pig2_rid) and near_pig2:
+                        pig2_moved = {'index': idx, 'name': name, 'runtime_id': rid, 'position': pos, 'matched': 'rid'}
+            if boat2_moved is None or pig2_moved is None:
+                time.sleep(0.25)
+        # Fallback: match by known runtime_id even if position tolerance needs to be wider (should not happen).
+        if boat2_moved is None or pig2_moved is None:
+            for idx in range(before_mount_switch, len(client.lines)):
+                line = client.lines[idx]
+                for name in ['move_entity', 'move_actor_absolute', 'move_entity_absolute']:
+                    pkt = parse_packet_line(line, name)
+                    if pkt is None:
+                        continue
+                    pos = extract_entity_position(pkt)
+                    rid = extract_entity_runtime_id(pkt)
+                    if pos is None or rid is None:
+                        continue
+                    near_any = (abs(pos[0]-expected_boat2[0]) < 3.0 and abs(pos[1]-expected_boat2[1]) < 3.0 and abs(pos[2]-expected_boat2[2]) < 3.0)
+                    if not near_any:
+                        continue
+                    if boat2_moved is None and str(rid) == str(boat2_rid):
+                        boat2_moved = {'index': idx, 'name': name, 'runtime_id': rid, 'position': pos, 'matched': 'rid-late'}
+                    if pig2_moved is None and str(rid) == str(pig2_rid):
+                        pig2_moved = {'index': idx, 'name': name, 'runtime_id': rid, 'position': pos, 'matched': 'rid-late'}
+        if boat2_moved is None or pig2_moved is None:
+            seen = []
+            for idx in range(max(before_mount_switch, len(client.lines)-400), len(client.lines)):
+                line = client.lines[idx]
+                for name in ['move_entity', 'move_actor_absolute', 'move_entity_absolute']:
+                    pkt = parse_packet_line(line, name)
+                    if pkt is None:
+                        continue
+                    seen.append(f"{name} rid={extract_entity_runtime_id(pkt)} pos={extract_entity_position(pkt)}")
+            raise RuntimeError(
+                f'Passenger/vehicle rehome missing after window switch: boat2={boat2_moved} pig2={pig2_moved} '
+                f'expected_boat2={expected_boat2} expected_pig2={expected_pig2} '
+                f'boat2_rid={boat2_rid} pig2_rid={pig2_rid} candidates={seen[-20:]}')
+        if str(boat2_moved['runtime_id']) == str(pig2_moved['runtime_id']):
+            raise AssertionError(
+                f'Passenger/vehicle rehome matched same runtime_id (ambiguous identity): boat2={boat2_moved} pig2={pig2_moved}')
+        if str(boat2_moved['runtime_id']) != str(boat2_rid) or str(pig2_moved['runtime_id']) != str(pig2_rid):
+            print(f'WARN-LEVEL-INFO: passenger/vehicle rehome matched by position fallback (boat rid expected={boat2_rid} got={boat2_moved["runtime_id"]}, pig rid expected={pig2_rid} got={pig2_moved["runtime_id"]})', flush=True)
+        print(f"OK vehicle+passenger rehoused (switch to 350): boat rid={boat2_moved['runtime_id']} pos={boat2_moved['position']} "
+              f"passenger rid={pig2_moved['runtime_id']} pos={pig2_moved['position']} "
+              f"boat_match={boat2_moved['matched']} passenger_match={pig2_moved['matched']}", flush=True)
+
+        # Switch back to 120 (offset 0) and verify both return (identity + position after each switch).
+        before_mount_back = len(client.lines)
+        cursor = teleport(server, client, 'minecraft:the_end', 0, 120, 0, 121.62,
+                          after=before_mount_back, expect_window_switch=True)
+        back_boat2 = None
+        back_pig2 = None
+        deadline = time.time() + 30
+        while time.time() < deadline and (back_boat2 is None or back_pig2 is None):
+            for idx in range(before_mount_back, len(client.lines)):
+                line = client.lines[idx]
+                for name in ['move_entity', 'move_actor_absolute', 'move_entity_absolute']:
+                    pkt = parse_packet_line(line, name)
+                    if pkt is None:
+                        continue
+                    pos = extract_entity_position(pkt)
+                    rid = extract_entity_runtime_id(pkt)
+                    if pos is None or rid is None:
+                        continue
+                    near_boat2_back = abs(pos[0]-boat2_add['position'][0]) < 3.0 and abs(pos[1]-boat2_add['position'][1]) < 3.0 and abs(pos[2]-boat2_add['position'][2]) < 3.0
+                    near_pig2_back = abs(pos[0]-pig2_add['position'][0]) < 3.0 and abs(pos[1]-pig2_add['position'][1]) < 3.0 and abs(pos[2]-pig2_add['position'][2]) < 3.0
+                    if back_boat2 is None and str(rid) == str(boat2_rid) and near_boat2_back:
+                        back_boat2 = {'index': idx, 'name': name, 'runtime_id': rid, 'position': pos}
+                    if back_pig2 is None and str(rid) == str(pig2_rid) and near_pig2_back:
+                        back_pig2 = {'index': idx, 'name': name, 'runtime_id': rid, 'position': pos}
+            if back_boat2 is None or back_pig2 is None:
+                time.sleep(0.25)
+        if back_boat2 is None or back_pig2 is None:
+            seen = []
+            for idx in range(max(before_mount_back, len(client.lines)-400), len(client.lines)):
+                line = client.lines[idx]
+                for name in ['move_entity', 'move_actor_absolute', 'move_entity_absolute']:
+                    pkt = parse_packet_line(line, name)
+                    if pkt is None:
+                        continue
+                    seen.append(f"{name} rid={extract_entity_runtime_id(pkt)} pos={extract_entity_position(pkt)}")
+            raise RuntimeError(
+                f'Passenger/vehicle rehome missing on switch back: boat2={back_boat2} pig2={back_pig2} '
+                f'expected_boat2={boat2_add["position"]} expected_pig2={pig2_add["position"]} candidates={seen[-20:]}')
+        print(f"OK vehicle+passenger rehoused back (switch to 120): boat rid={back_boat2['runtime_id']} pos={back_boat2['position']} "
+              f"passenger rid={back_pig2['runtime_id']} pos={back_pig2['position']}", flush=True)
 
         # Final return to Overworld for reconnect/reset tests.
         cursor, _ = teleport_coherent(server, client, 'minecraft:overworld', 10, 100, 10,

@@ -141,8 +141,9 @@ client.on('packet', (packet) => {
   }
   const interesting = ['start_game', 'change_dimension', 'move_player', 'level_chunk', 'disconnect',
     'update_block', 'block_entity_data', 'network_chunk_publisher_update', 'respawn', 'set_player_game_type',
-    'add_player', 'set_entity_data', 'player_action', 'play_status'].includes(name)
+    'add_player', 'set_entity_data', 'player_action', 'play_status', 'add_painting'].includes(name)
     || name.includes('entity') || name.includes('actor') || name.includes('block') || name.includes('chunk')
+    || name.includes('painting')
   if (!interesting) return
 
   if (name === 'level_chunk') {
@@ -153,7 +154,7 @@ client.on('packet', (packet) => {
   // Keep the old text line format for the existing grep/wait checks.
   if (['change_dimension', 'move_player', 'disconnect', 'update_block', 'add_entity', 'add_actor',
        'move_entity', 'move_entity_delta', 'move_actor_absolute', 'move_actor_delta', 'set_entity_motion',
-       'remove_entity', 'remove_actor', 'block_entity_data', 'player_action', 'play_status'].includes(name)) {
+       'remove_entity', 'remove_actor', 'block_entity_data', 'player_action', 'play_status', 'add_painting'].includes(name)) {
     console.log('PACKET', name, JSON.stringify(p, (_, v) => typeof v === 'bigint' ? v.toString() : v))
   }
 })
