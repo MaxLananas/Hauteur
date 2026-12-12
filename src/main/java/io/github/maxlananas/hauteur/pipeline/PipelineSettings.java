@@ -11,4 +11,7 @@ public interface PipelineSettings {
     HauteurConfig config();
 
     CommandYRewrite.Config commandConfig();
+
+    /** Whether the platform world manager wrapper is installed (required for safe non-zero window offsets). */
+    boolean worldManagerShifted();
 }

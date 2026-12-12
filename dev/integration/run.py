@@ -2,6 +2,7 @@
 """Run an isolated Paper/Geyser/Nullscape probe. Never use these offline settings on a real server."""
 import json
 import os
+import re
 import pathlib
 import queue
 import subprocess
@@ -106,6 +107,74 @@ def parse_move_player(line):
         return None
 
 
+def parse_packet_line(line, name):
+    marker = f'PACKET {name} '
+    if marker not in line:
+        return None
+    try:
+        return json.loads(line.split(marker, 1)[1])
+    except (ValueError, TypeError):
+        return None
+
+
+def extract_entity_runtime_id(packet):
+    if not isinstance(packet, dict):
+        return None
+    for k in ('runtime_entity_id', 'runtime_id', 'entity_id_runtime', 'entity_runtime_id', 'entity_id', 'unique_entity_id'):
+        v = packet.get(k)
+        if v is not None:
+            return str(v)
+    return None
+
+
+def extract_entity_position(packet):
+    if not isinstance(packet, dict):
+        return None
+    pos = packet.get('position')
+    if isinstance(pos, dict):
+        try:
+            return (float(pos['x']), float(pos['y']), float(pos['z']))
+        except (KeyError, TypeError, ValueError):
+            pass
+    # Some packet shapes flatten coordinates.
+    try:
+        if 'x' in packet and 'y' in packet and 'z' in packet:
+            return (float(packet['x']), float(packet['y']), float(packet['z']))
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def find_entity_packet(client, names, after=0, runtime_id=None, predicate=None):
+    for idx in range(after, len(client.lines)):
+        line = client.lines[idx]
+        for name in names:
+            pkt = parse_packet_line(line, name)
+            if pkt is None:
+                continue
+            rid = extract_entity_runtime_id(pkt)
+            pos = extract_entity_position(pkt)
+            if runtime_id is not None and rid != str(runtime_id):
+                continue
+            if predicate is not None and not predicate(name, pkt, rid, pos):
+                continue
+            return {'index': idx, 'name': name, 'packet': pkt, 'runtime_id': rid, 'position': pos, 'line': line.rstrip()}
+    return None
+
+
+def wait_entity_position(client, names, after, runtime_id, seconds, label, predicate=None):
+    deadline = time.monotonic() + seconds
+    cursor = after
+    while time.monotonic() < deadline:
+        found = find_entity_packet(client, names, cursor, runtime_id=runtime_id, predicate=predicate)
+        if found and found.get('position') is not None:
+            print(f"client: entity {found['name']} rid={found['runtime_id']} pos={found['position']}", flush=True)
+            return found
+        cursor = len(client.lines)
+        time.sleep(0.2)
+    raise RuntimeError(f'client timed out ({label}); see logs')
+
+
 def expect_teleport(client, x, y, z, cursor, seconds=45, label=''):
     expected = {'x': x, 'y': y, 'z': z}
 
@@ -117,6 +186,21 @@ def expect_teleport(client, x, y, z, cursor, seconds=45, label=''):
                 and abs(pkt['y'] - expected['y']) < 0.02
                 and abs(pkt['z'] - expected['z']) < 0.02)
     return client.wait(matches, seconds, cursor, label=label or f'teleport to {expected}')
+
+
+def assert_server_position(server, x, y, z, label, timeout=15):
+    cursor = len(server.lines)
+    server.command('data get entity HauteurBot Pos')
+    server.wait(lambda line: 'HauteurBot has the following entity data' in line or 'No entity was found' in line, timeout, cursor, label=label)
+    for line in server.lines[cursor:]:
+        m = re.search(r'\[(-?[0-9.]+)d?,\s*(-?[0-9.]+)d?,\s*(-?[0-9.]+)d?\]', line)
+        if m:
+            sx, sy, sz = float(m.group(1)), float(m.group(2)), float(m.group(3))
+            if abs(sx - x) > 1.5 or abs(sy - y) > 1.5 or abs(sz - z) > 1.5:
+                raise AssertionError(f'Server position mismatch ({label}): expected ({x},{y},{z}) got ({sx},{sy},{sz})')
+            print(f'OK server pos {label}: ({sx:.2f},{sy:.2f},{sz:.2f})', flush=True)
+            return (sx, sy, sz)
+    raise AssertionError(f'Could not read server position ({label})')
 
 
 def teleport(server, client, dimension, x, y, z, expected_client_y, after=None, expect_window_switch=False,
@@ -137,6 +221,7 @@ def teleport(server, client, dimension, x, y, z, expected_client_y, after=None, 
         client.wait(lambda line: 'PACKET level_chunk' in line, 45, client_cursor,
                     label=f'chunk after switch at y={y}')
     time.sleep(2)
+    assert_server_position(server, x, y, z, f'{dimension} y={y} (post-teleport)')
     return len(client.lines)
 
 
@@ -368,6 +453,8 @@ try:
         time.sleep(2)
         delta = found['y'] - (y + PLAYER_EYE)
         print(f'OK {target_name}: realY={y} bedrockY={found["y"]:.2f} offset={delta:.2f}')
+        # The server must still hold the real commanded position (ack/frame translation correctness).
+        assert_server_position(server, x, y, z, f'{target_name} (post-teleport)')
         return len(client.lines), delta
 
     # Baseline: Overworld pass-through at a safe Y.
@@ -398,26 +485,58 @@ try:
         server.wait(lambda line: 'Changed the block' in line, 30, label='setblock')
         client.wait(lambda line: 'PACKET update_block' in line, 30, block_cursor, label='update_block packet')
 
-        # Entity present before a window switch in the End: summon, then force a switch.
-        # This exercises the entity re-home path added for problem 2 (entities already known to Geyser).
-        server.command('execute in minecraft:the_end run summon minecraft:pig 2 120 2')
+        # Entity present before a window switch in the End: summon, then force switches.
+        # This exercises the entity re-home path (problem 2: entities already known to Geyser).
+        # The entity is placed at real Y=200, which stays inside both windows used below:
+        #   offset 0   (player at real Y=120, bedrock 121.62) => entity bedrock Y ~= 200 + entityOffset
+        #   offset 128 (player at real Y=350, bedrock 223.62) => entity bedrock Y ~= 72  + entityOffset
+        # The assertion is on the bedrock-Y delta (must match -offset_delta), not on a guessed entity offset.
+        server.command('execute in minecraft:the_end run summon minecraft:pig 2 200 2 {NoAI:1b,Silent:1b}')
         server.wait(lambda line: 'Summoned new' in line, 30, label='summon pig')
         entity_cursor = len(client.lines)
-        client.wait(lambda line: line.startswith('PACKET add_entity ') or line.startswith('PACKET add_actor ')
-                    or line.startswith('PACKET add_item_entity '), 30, entity_cursor,
-                    label='entity add packet')
-        # Force a switch while the entity is known to the client.
+        add_pkt = wait_entity_position(client, ['add_entity', 'add_actor', 'add_item_entity'],
+                                       after=entity_cursor, runtime_id=None, seconds=30,
+                                       label='entity add packet with position')
+        entity_rid = add_pkt.get('runtime_id')
+        entity_pos_before = add_pkt.get('position')
+        if entity_rid is None or entity_pos_before is None:
+            raise AssertionError(f'Could not capture summoned entity id/position: {add_pkt}')
+        # Sanity: summoned at real Y=200 while offset is 0 (window around y=120) => bedrock Y near 200.
+        if abs(entity_pos_before[1] - 200.0) > 8.0:
+            raise AssertionError(f'Unexpected summoned entity Y before switch (expected near real Y=200 at offset 0): {entity_pos_before}')
+        print(f'OK entity spawned: rid={entity_rid} bedrockPos={entity_pos_before}', flush=True)
+
+        # Force a switch while the entity is known to the client (offset 0 -> 128).
         cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
                           after=entity_cursor, expect_window_switch=True)
-        # The re-home emits MoveEntityAbsolute packets; observe some entity motion/move traffic after switch.
-        # (Exact packet names vary across bedrock-protocol mappings; JSONL has the full record.)
-        try:
-            client.wait(lambda line: line.startswith('PACKET move_entity') or line.startswith('PACKET move_actor')
-                        or line.startswith('PACKET set_entity_motion'), 15, cursor,
-                        label='entity movement after window switch (re-home)')
-        except RuntimeError:
-            # Soft assertion: entity re-home is best-effort and packet naming varies; the unit tests cover the call.
-            print('WARN: no entity move packet observed after switch (see JSONL logs)')
+        moved = wait_entity_position(client, ['move_entity', 'move_actor_absolute', 'move_entity_absolute'],
+                                     after=cursor, runtime_id=entity_rid, seconds=30,
+                                     label='entity absolute move after window switch (re-home)')
+        entity_pos_after_350 = moved['position']
+        delta_y = entity_pos_after_350[1] - entity_pos_before[1]
+        if abs(delta_y - (-128.0)) > 2.0:
+            raise AssertionError(
+                f'Entity rehome Y delta wrong after 120->350 switch: before={entity_pos_before} after={entity_pos_after_350} deltaY={delta_y} expected=-128')
+        if abs(entity_pos_after_350[0] - entity_pos_before[0]) > 1.0 or abs(entity_pos_after_350[2] - entity_pos_before[2]) > 1.0:
+            raise AssertionError(
+                f'Entity rehome changed X/Z unexpectedly: before={entity_pos_before} after={entity_pos_after_350}')
+        print(f'OK entity rehoused on 120->350 switch: deltaY={delta_y:.3f} pos={entity_pos_after_350}', flush=True)
+
+        # Second switch back (offset 128 -> 0): entity must return to original bedrock Y.
+        cursor = teleport(server, client, 'minecraft:the_end', 0, 120, 0, 121.62,
+                          after=moved['index'] + 1, expect_window_switch=True)
+        moved_back = wait_entity_position(client, ['move_entity', 'move_actor_absolute', 'move_entity_absolute'],
+                                          after=cursor, runtime_id=entity_rid, seconds=30,
+                                          label='entity absolute move after switch back (re-home)')
+        entity_pos_back_120 = moved_back['position']
+        delta_back = entity_pos_back_120[1] - entity_pos_after_350[1]
+        if abs(delta_back - 128.0) > 2.0:
+            raise AssertionError(
+                f'Entity rehome Y delta wrong after 350->120 switch: before={entity_pos_after_350} after={entity_pos_back_120} deltaY={delta_back} expected=+128')
+        if abs(entity_pos_back_120[1] - entity_pos_before[1]) > 2.0:
+            raise AssertionError(
+                f'Entity did not return to original bedrock Y after 350->120 switch: original={entity_pos_before} after={entity_pos_back_120}')
+        print(f'OK entity rehoused on 350->120 switch: deltaY={delta_back:.3f} pos={entity_pos_back_120}', flush=True)
 
         # End -> Overworld return after windowing (regression: must not strand the client).
         # Repeated to catch timing-sensitive failures.
@@ -431,6 +550,46 @@ try:
                                           label=f'return to end y=100 #{i+1}')
             cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
                               after=cursor, expect_window_switch=True)
+        # After repeated switches the rehomed entity must still be at the expected window position.
+        # Last loop iteration ended at End real Y=350 (offset 128), so entity bedrock Y must be ~original-128.
+        moved_repeat = wait_entity_position(client, ['move_entity', 'move_actor_absolute', 'move_entity_absolute'],
+                                            after=cursor - 200, runtime_id=entity_rid, seconds=30,
+                                            label='entity position after repeated window switches',
+                                            predicate=lambda n,p,rid,pos: pos is not None and abs(pos[1] - (entity_pos_before[1] - 128.0)) < 2.0)
+        print(f"OK entity still rehoused after repeated switches: pos={moved_repeat['position']}", flush=True)
+
+        # Vehicle (boat) — same re-home code path, different entity category.
+        # Summon at real Y=200 (overlap window). Assert absolute move on switch.
+        server_cursor_before_boat = len(server.lines)
+        server.command('execute in minecraft:the_end run summon minecraft:oak_boat 4 200 4 {NoGravity:1b,Invulnerable:1b}')
+        server.wait(lambda line: 'Summoned new' in line, 30, server_cursor_before_boat, label='summon boat')
+        boat_cursor = len(client.lines)
+        boat_add = wait_entity_position(client, ['add_entity', 'add_actor'],
+                                        after=boat_cursor, runtime_id=None, seconds=30,
+                                        label='boat add packet with position',
+                                        predicate=lambda n,p,rid,pos: (
+                                            rid is not None and str(rid) != str(entity_rid) and pos is not None
+                                            and abs(pos[0] - 4.5) < 2.0 and abs(pos[2] - 4.5) < 2.0
+                                            and abs(pos[1] - 72.0) < 12.0))
+        boat_rid = boat_add['runtime_id']
+        boat_pos_before = boat_add['position']
+        # We are currently at End y=350 (offset 128). Boat summoned at real Y=200 should be at bedrock ~72.
+        if abs(boat_pos_before[1] - 72.0) > 12.0:
+            raise AssertionError(f'Unexpected boat Y before switch (expected near realY=200 minus offset 128 => ~72): {boat_pos_before}')
+        # Switch to y=120 (offset 0) and assert delta +128.
+        cursor = teleport(server, client, 'minecraft:the_end', 0, 120, 0, 121.62,
+                          after=boat_cursor, expect_window_switch=True)
+        boat_moved = wait_entity_position(client, ['move_entity', 'move_actor_absolute', 'move_entity_absolute'],
+                                          after=cursor, runtime_id=boat_rid, seconds=30,
+                                          label='boat absolute move after window switch (re-home)')
+        boat_delta = boat_moved['position'][1] - boat_pos_before[1]
+        if abs(boat_delta - 128.0) > 2.0:
+            raise AssertionError(f'Boat rehome Y delta wrong after 350->120: before={boat_pos_before} after={boat_moved["position"]} deltaY={boat_delta} expected=+128')
+        print(f'OK vehicle (boat) rehoused: rid={boat_rid} deltaY={boat_delta:.3f} pos={boat_moved["position"]}', flush=True)
+        # Restore to y=350 for the final return flow.
+        cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
+                          after=boat_moved['index'] + 1, expect_window_switch=True)
+
         # Final return to Overworld for reconnect/reset tests.
         cursor, _ = teleport_coherent(server, client, 'minecraft:overworld', 10, 100, 10,
                                       after=cursor, expect_dimension_reset=True,
@@ -495,17 +654,59 @@ try:
             raise AssertionError('World manager wrapper failed after reload')
 
     # Always emit GlobalPos ABI evidence (requested: signature actually used/rebuilt, not just no-crash).
+    globalpos_abi_lines = []
+    globalpos_rebuild_lines = []
     if server:
         for line in server.lines:
             ll = line.lower()
             if 'globalpos abi' in ll or 'globalpos rebuild' in ll:
                 one = line.rstrip().replace('%','%25').replace('\r','%0D').replace('\n','%0A')[:900]
                 print(f'::notice title=GlobalPos ABI::{one}', flush=True)
+                if 'globalpos abi' in ll:
+                    globalpos_abi_lines.append(line.rstrip())
+                if 'globalpos rebuild' in ll:
+                    globalpos_rebuild_lines.append(line.rstrip())
     abi_path = root / 'geyser-runtime-abi.txt'
     if abi_path.exists():
         for l in abi_path.read_text(errors='replace').splitlines()[:120]:
             if l.strip():
                 print('RUNTIME_ABI ' + l[:500], flush=True)
+    if not NO_HAUTEUR:
+        # The full/no_window_switch modes must exercise the real GlobalPos rebuild path.
+        # Log presence alone is not enough: require the rebuilt dimension/position to be logged.
+        if not globalpos_abi_lines:
+            raise AssertionError('Missing GlobalPos ABI runtime log (GlobalPos path was not exercised)')
+        if not globalpos_rebuild_lines:
+            raise AssertionError('Missing GlobalPos rebuild runtime log (GlobalPos rebuild path was not exercised)')
+        rebuild = globalpos_rebuild_lines[-1]
+        for required in ('originalDimension=', 'originalPosition=', 'rebuiltDimension=', 'rebuiltPosition='):
+            if required not in rebuild:
+                raise AssertionError(f'GlobalPos rebuild log missing {required}: {rebuild[:500]}')
+        # Dimension must be preserved across rebuild.
+        import re as _re
+        m_orig = _re.search(r'originalDimension=([^ ]+)', rebuild)
+        m_reb = _re.search(r'rebuiltDimension=([^ ]+)', rebuild)
+        if not m_orig or not m_reb:
+            raise AssertionError(f'GlobalPos rebuild log missing dimension values: {rebuild[:500]}')
+        if m_orig.group(1) != m_reb.group(1):
+            raise AssertionError(f'GlobalPos rebuild changed dimension: {m_orig.group(1)} -> {m_reb.group(1)}')
+        # Position must be present and differ only as expected by offset application (Y shifted, X/Z preserved).
+        m_op = _re.search(r'originalPosition=\(([-0-9]+), ([-0-9]+), ([-0-9]+)\)', rebuild)
+        m_rp = _re.search(r'rebuiltPosition=\(([-0-9]+), ([-0-9]+), ([-0-9]+)\)', rebuild)
+        if not m_op or not m_rp:
+            raise AssertionError(f'GlobalPos rebuild log missing parseable positions: {rebuild[:500]}')
+        ox, oy, oz = map(int, m_op.groups())
+        rx, ry, rz = map(int, m_rp.groups())
+        if (ox, oz) != (rx, rz):
+            raise AssertionError(f'GlobalPos rebuild changed X/Z: ({ox},{oy},{oz}) -> ({rx},{ry},{rz})')
+        if oy == ry:
+            # A rebuild that keeps Y identical means either no offset was applied or the wrong value was copied.
+            # This is only acceptable if the active offset is actually 0; but rebuild is logged only when a
+            # SetDefaultSpawnPosition was transformed (offset != 0 at apply() entry). Treat as suspicious.
+            raise AssertionError(f'GlobalPos rebuild did not change Y (offset not applied?): ({ox},{oy},{oz}) -> ({rx},{ry},{rz})')
+        if (ry - oy) % 16 != 0:
+            raise AssertionError(f'GlobalPos rebuild deltaY is not a 16-block multiple (unexpected offset): ({ox},{oy},{oz}) -> ({rx},{ry},{rz}) deltaY={ry-oy}')
+        print(f'OK GlobalPos rebuild verified: dim={m_orig.group(1)} pos=({ox},{oy},{oz})->({rx},{ry},{rz}) deltaY={ry-oy}')
     assert_no_server_error(server)
     if WINDOW_SWITCH:
         print('PROBE COMPLETE (full): wrapper installed, Nullscape enabled, overworld/nether/end teleports ok, '

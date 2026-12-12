@@ -285,6 +285,22 @@ public final class InboundYTransforms {
             StringBuilder sb = new StringBuilder("[Hauteur] GlobalPos rebuild:");
             sb.append(" originalClass=").append(original.getClass().getName());
             sb.append(" rebuiltClass=").append(rebuilt.getClass().getName());
+            try {
+                Object od = globalPosDimensionRaw(original);
+                Object op = globalPosPosition(original);
+                sb.append(" originalDimension=").append(od);
+                sb.append(" originalPosition=").append(op);
+            } catch (Throwable ignored) {
+                sb.append(" original=<unreadable>");
+            }
+            try {
+                Object rd = globalPosDimensionRaw(rebuilt);
+                Object rp = globalPosPosition(rebuilt);
+                sb.append(" rebuiltDimension=").append(rd);
+                sb.append(" rebuiltPosition=").append(rp);
+            } catch (Throwable ignored) {
+                sb.append(" rebuiltValues=<unreadable>");
+            }
             sb.append(" rebuilt=").append(rebuilt);
             System.out.println(sb.toString());
         } catch (Throwable t) {

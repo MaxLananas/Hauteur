@@ -154,6 +154,7 @@ class HauteurHandlerTest {
     private static final class FakeSettings implements PipelineSettings {
         final HauteurConfig config = HauteurConfig.loadDefault();
         boolean running = true;
+        boolean worldManagerShifted = true;
 
         FakeSettings() {
             config.freezeMs = FREEZE_MS;
@@ -172,6 +173,11 @@ class HauteurHandlerTest {
         @Override
         public CommandYRewrite.Config commandConfig() {
             return new CommandYRewrite.Config(false, Set.of());
+        }
+
+        @Override
+        public boolean worldManagerShifted() {
+            return worldManagerShifted;
         }
     }
 
@@ -406,6 +412,125 @@ class HauteurHandlerTest {
     }
 
     @Test
+    void multipleDelayedTeleportAcksUseTheirOriginalFramesAcrossSwitches() {
+        Rig rig = new Rig(windowNeeded());
+
+        // Teleport 1 at offset 64 (real Y=200 -> client Y=136).
+        rig.channel.writeInbound(new ClientboundPlayerPositionPacket(1, Vector3d.from(0, 200, 0), Vector3d.ZERO,
+            0f, 0f, List.of()));
+        var fwd1 = (ClientboundPlayerPositionPacket) rig.channel.readInbound();
+        assertEquals(136, fwd1.getPosition().getY(), 0.0);
+        assertEquals(64, rig.state.offset());
+
+        // Teleport 2 after a switch to offset 128 (real Y=320 -> client Y=192).
+        rig.state.setOffset(128);
+        rig.channel.writeInbound(new ClientboundPlayerPositionPacket(2, Vector3d.from(0, 320, 0), Vector3d.ZERO,
+            0f, 0f, List.of()));
+        var fwd2 = (ClientboundPlayerPositionPacket) rig.channel.readInbound();
+        assertEquals(192, fwd2.getPosition().getY(), 0.0);
+        assertEquals(128, rig.state.offset());
+
+        // Acks arrive late and out of order, after another offset change.
+        rig.state.setOffset(0);
+        rig.channel.writeOutbound(new ServerboundAcceptTeleportationPacket(2, 0, 192, 0, 0, 0));
+        var ack2 = (ServerboundAcceptTeleportationPacket) rig.channel.readOutbound();
+        assertEquals(320, ack2.getY(), 0.0, "ack for teleport 2 must use frame 128");
+        assertEquals(2, ack2.getId());
+
+        rig.channel.writeOutbound(new ServerboundAcceptTeleportationPacket(1, 0, 136, 0, 0, 0));
+        var ack1 = (ServerboundAcceptTeleportationPacket) rig.channel.readOutbound();
+        assertEquals(200, ack1.getY(), 0.0, "ack for teleport 1 must use frame 64");
+        assertEquals(1, ack1.getId());
+    }
+
+    @Test
+    void reusedTeleportIdUsesLatestFrame() {
+        Rig rig = new Rig(windowNeeded());
+
+        // Teleport id 17 at offset 64.
+        rig.channel.writeInbound(new ClientboundPlayerPositionPacket(17, Vector3d.from(0, 200, 0), Vector3d.ZERO,
+            0f, 0f, List.of()));
+        rig.channel.readInbound();
+        assertEquals(64, rig.state.offset());
+
+        // Ack consumes the frame.
+        rig.channel.writeOutbound(new ServerboundAcceptTeleportationPacket(17, 0, 136, 0, 0, 0));
+        var ack = (ServerboundAcceptTeleportationPacket) rig.channel.readOutbound();
+        assertEquals(200, ack.getY(), 0.0);
+
+        // Same ID reused by server for a new teleport in a different frame.
+        rig.state.setOffset(128);
+        rig.channel.writeInbound(new ClientboundPlayerPositionPacket(17, Vector3d.from(0, 320, 0), Vector3d.ZERO,
+            0f, 0f, List.of()));
+        var fwd = (ClientboundPlayerPositionPacket) rig.channel.readInbound();
+        assertEquals(192, fwd.getPosition().getY(), 0.0, "new teleport must use current offset");
+
+        // Delayed ack for the reused id must map back with the new frame (128), not stale/empty.
+        rig.state.setOffset(0);
+        rig.channel.writeOutbound(new ServerboundAcceptTeleportationPacket(17, 0, 192, 0, 0, 0));
+        ack = (ServerboundAcceptTeleportationPacket) rig.channel.readOutbound();
+        assertEquals(320, ack.getY(), 0.0, "reused teleport id must use latest remembered frame");
+    }
+
+    @Test
+    void teleportIdReusedBeforeAckOverwritesFrame() {
+        Rig rig = new Rig(windowNeeded());
+        // First teleport with id 5 at offset 64 (real Y=200 -> client Y=136).
+        rig.channel.writeInbound(new ClientboundPlayerPositionPacket(5, Vector3d.from(0, 200, 0), Vector3d.ZERO,
+            0f, 0f, List.of()));
+        rig.channel.readInbound();
+        // Same id reused before ack, now at offset 128 (real Y=320 -> client Y=192).
+        rig.state.setOffset(128);
+        rig.channel.writeInbound(new ClientboundPlayerPositionPacket(5, Vector3d.from(0, 320, 0), Vector3d.ZERO,
+            0f, 0f, List.of()));
+        rig.channel.readInbound();
+
+        // Ack arrives after another switch; must use the latest frame for id 5 (128).
+        rig.state.setOffset(0);
+        rig.channel.writeOutbound(new ServerboundAcceptTeleportationPacket(5, 0, 192, 0, 0, 0));
+        var ack = (ServerboundAcceptTeleportationPacket) rig.channel.readOutbound();
+        assertEquals(320, ack.getY(), 0.0, "reused id before ack must use latest frame (server receives real Y)");
+    }
+
+    @Test
+    void delayedAckAfterDimensionChangeAndReconnectUsesOnlyLiveSessionState() {
+        Rig rig = new Rig(windowNeeded());
+
+        // Teleport before dimension change.
+        rig.channel.writeInbound(new ClientboundPlayerPositionPacket(7, Vector3d.from(0, 200, 0), Vector3d.ZERO,
+            0f, 0f, List.of()));
+        rig.channel.readInbound();
+        assertEquals(64, rig.state.offset());
+
+        // Dimension change: frame must survive (offset resets).
+        rig.session.deferWorldSetup = true;
+        rig.channel.writeInbound(new ClientboundRespawnPacket(null, false, false));
+        while (!rig.session.worldTasks.isEmpty()) {
+            rig.session.worldTasks.remove(0).run();
+        }
+        rig.channel.runPendingTasks();
+        assertEquals(0, rig.state.offset());
+
+        // Ack still uses original pre-respawn frame.
+        rig.channel.writeOutbound(new ServerboundAcceptTeleportationPacket(7, 0, 136, 0, 0, 0));
+        var ack = (ServerboundAcceptTeleportationPacket) rig.channel.readOutbound();
+        assertEquals(200, ack.getY(), 0.0, "pre-respawn ack must survive dimension change");
+
+        // Simulate reconnect: old handler removed, session state reset (as on disconnect).
+        rig.channel.pipeline().remove(rig.handler);
+        rig.state.resetChunkCache();
+        rig.state.clearTeleportFrames();
+        rig.state.setOffset(0);
+
+        // New session/handler after reconnect must not reuse stale frame.
+        Rig fresh = new Rig(windowNeeded());
+        fresh.state.setOffset(0);
+        fresh.channel.writeOutbound(new ServerboundAcceptTeleportationPacket(7, 0, 136, 0, 0, 0));
+        ServerboundAcceptTeleportationPacket freshAck = (ServerboundAcceptTeleportationPacket) fresh.channel.readOutbound();
+        assertEquals(136, freshAck.getY(), 0.0, "after reconnect new session must not apply stale teleport frame");
+    }
+
+    @Test
     void activeDimensionUsesClientBoundsAndDetachRestoresJavaBounds() {
         Rig rig = new Rig(windowNeeded());
         assertEquals(0, rig.session.chunkMinY);
@@ -464,6 +589,21 @@ class HauteurHandlerTest {
         assertEquals(2, rig.manager.received.size());
         assertTrue(rig.manager.received.get(0) instanceof ClientboundLevelChunkWithLightPacket);
         assertTrue(rig.manager.received.get(1) instanceof ClientboundTeleportEntityPacket);
+    }
+
+    @Test
+    void noWindowingWhenWorldManagerWrapperMissing() {
+        Rig rig = new Rig(windowNeeded());
+        rig.settings.worldManagerShifted = false;
+        rig.session.spawned = true;
+        rig.sendMove(rig.move(HIGH_REAL_Y));
+        rig.channel.runPendingTasks();
+        rig.endFreeze();
+
+        assertEquals(0, rig.state.offset(), "must not apply a non-zero window offset without the world manager wrapper");
+        assertTrue(rig.state.degraded(), "session must be marked degraded");
+        assertTrue(rig.diagnostics.errors.stream().anyMatch(m -> m.contains("refusing non-zero window offset")),
+                "must log explicit refusal");
     }
 
     @Test
