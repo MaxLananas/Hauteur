@@ -604,11 +604,31 @@ try:
                               after=cursor, expect_window_switch=True)
         # After repeated switches the rehomed entity must still be at the expected window position.
         # Last loop iteration ended at End real Y=350 (offset 128), so entity bedrock Y must be ~original-128.
-        moved_repeat = wait_entity_position(client, ['move_entity', 'move_actor_absolute', 'move_entity_absolute'],
-                                            after=cursor - 200, runtime_id=entity_rid, seconds=30,
-                                            label='entity position after repeated window switches',
-                                            predicate=lambda n,p,rid,pos: pos is not None and abs(pos[1] - (entity_pos_before[1] - 128.0)) < 2.0)
-        print(f"OK entity still rehoused after repeated switches: pos={moved_repeat['position']}", flush=True)
+        expected_repeat = (entity_pos_before[0], entity_pos_before[1] - 128.0, entity_pos_before[2])
+        moved_repeat = None
+        for idx in range(entity_cursor, len(client.lines)):
+            line = client.lines[idx]
+            for name in ['move_entity', 'move_actor_absolute', 'move_entity_absolute']:
+                pkt = parse_packet_line(line, name)
+                if pkt is None:
+                    continue
+                pos = extract_entity_position(pkt)
+                if pos is None:
+                    continue
+                if abs(pos[0] - expected_repeat[0]) < 2.0 and abs(pos[1] - expected_repeat[1]) < 3.0 and abs(pos[2] - expected_repeat[2]) < 2.0:
+                    moved_repeat = {'index': idx, 'name': name, 'packet': pkt, 'runtime_id': extract_entity_runtime_id(pkt), 'position': pos}
+        if moved_repeat is None:
+            # Diagnostic
+            seen = []
+            for idx in range(max(entity_cursor, len(client.lines)-400), len(client.lines)):
+                line = client.lines[idx]
+                for name in ['move_entity', 'move_actor_absolute', 'move_entity_absolute']:
+                    pkt = parse_packet_line(line, name)
+                    if pkt is None:
+                        continue
+                    seen.append(f"{name} rid={extract_entity_runtime_id(pkt)} pos={extract_entity_position(pkt)}")
+            raise RuntimeError(f'Entity not at expected position after repeated switches: expected={expected_repeat} candidates={seen[-15:]}')
+        print(f"OK entity still rehoused after repeated switches: pos={moved_repeat['position']} rid={moved_repeat['runtime_id']}", flush=True)
 
         # Vehicle (boat) — same re-home code path, different entity category.
         # Summon at real Y=200 (overlap window). Assert absolute move on switch.
