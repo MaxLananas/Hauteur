@@ -254,7 +254,35 @@ public final class HauteurCore implements PipelineSettings {
     }
 
     public boolean worldManagerShifted() {
-        return worldManagerShifted;
+        if (!this.worldManagerShifted) {
+            return false;
+        }
+        // Verify the wrapper is still actually installed (defensive: external bootstrap/field replacement,
+        // or a stale proxy/field left behind by a failed unwrap). Fail closed: if we cannot confirm the wrapper
+        // is active, non-zero windowing must not proceed.
+        try {
+            GeyserImpl geyser = GeyserImpl.getInstance();
+            if (geyser == null) {
+                return false;
+            }
+            Object bootstrap = geyser.getBootstrap();
+            if (bootstrap == null) {
+                return false;
+            }
+            Object proxy = this.bootstrapProxy;
+            Object originalBoot = this.originalBootstrap;
+            if (proxy != null && originalBoot != null) {
+                return bootstrap == proxy;
+            }
+            Field field = this.worldManagerField;
+            if (field == null) {
+                return false;
+            }
+            Object current = field.get(bootstrap);
+            return current instanceof ShiftedWorldManager;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     public void onSessionInitialized(GeyserConnection connection) {
@@ -458,12 +486,36 @@ public final class HauteurCore implements PipelineSettings {
                 case ALREADY_WRAPPED -> {
                     ShiftedWorldManager shifted = (ShiftedWorldManager) slot.current;
                     clearBootstrapProxyState(geyser);
-                    this.worldManagerField = slot.field;
-                    this.originalWorldManager = shifted.delegate();
-                    worldManagerShifted = true;
-                    worldManagerInstallDeferred = false;
-                    cancelWorldManagerInstallRetry();
-                    return;
+                    // Re-wrap with THIS core's offset function. The existing wrapper may belong to a stale core
+                    // instance (e.g. failed unwrap on stop + extension reload) whose session map is empty, which would
+                    // make direct reads ignore the active window while the packet layer windows — dangerous desync.
+                    ShiftedWorldManager ours = rewrapOwned(shifted, this::currentOffset);
+                    // Re-read under the same synchronized block: only replace a field that is still that wrapper.
+                    Object latest = slot.field.get(bootstrap);
+                    if (latest != slot.current) {
+                        // Something changed concurrently; retry on next opportunity.
+                        worldManagerShifted = false;
+                        scheduleWorldManagerInstallRetry("world manager changed while adopting wrapper");
+                        return;
+                    }
+                    if (slot.field.getType().isAssignableFrom(ShiftedWorldManager.class)) {
+                        slot.field.set(bootstrap, ours);
+                        this.worldManagerField = slot.field;
+                        this.originalWorldManager = ours.delegate();
+                        this.bootstrapProxy = null;
+                        this.originalBootstrap = null;
+                        worldManagerShifted = true;
+                        worldManagerInstallDeferred = false;
+                        cancelWorldManagerInstallRetry();
+                        return;
+                    } else {
+                        // Unexpected shape (should not happen: we just read our wrapper from this field).
+                        installBootstrapWorldManagerProxy(geyser, bootstrap, ours);
+                        worldManagerShifted = true;
+                        worldManagerInstallDeferred = false;
+                        cancelWorldManagerInstallRetry();
+                        return;
+                    }
                 }
                 case NOT_READY -> {
                     clearBootstrapProxyState(geyser);
@@ -568,6 +620,19 @@ public final class HauteurCore implements PipelineSettings {
         if (task != null) {
             task.cancel(false);
         }
+    }
+
+    /**
+     * Rebuilds a wrapper around the real delegate with a new offset function. Used when adopting an
+     * already-wrapped slot so a stale wrapper (from a previous core instance whose session map is empty)
+     * cannot keep serving offset 0 while this core windows sessions.
+     */
+    static ShiftedWorldManager rewrapOwned(ShiftedWorldManager existing, java.util.function.ToIntFunction<GeyserSession> offsetFor) {
+        WorldManager delegate = existing.delegate();
+        while (delegate instanceof ShiftedWorldManager nested) {
+            delegate = nested.delegate();
+        }
+        return new ShiftedWorldManager(delegate, offsetFor, ShiftedWorldManager.readsRealWorld(delegate));
     }
 
     /**

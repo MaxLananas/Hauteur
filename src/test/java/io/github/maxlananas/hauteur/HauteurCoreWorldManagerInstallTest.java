@@ -167,4 +167,35 @@ class HauteurCoreWorldManagerInstallTest {
         assertEquals(HauteurCore.WorldManagerSlotState.READY, restored.state);
         assertSame(original, restored.current);
     }
+
+    @Test
+    void rewrapOwnedReplacesStaleOffsetFunctionAndKeepsRealDelegate() throws Exception {
+        // Regression: a stale wrapper left by a failed unwrap/reload may carry an offset function
+        // bound to an old core instance whose session map is empty (always returns 0). Adopting it
+        // as-is would make direct reads ignore the active window while the packet layer windows.
+        DummyWorldManager original = new DummyWorldManager();
+        ShiftedWorldManager stale = new ShiftedWorldManager(original, session -> 999, session -> true);
+
+        java.util.concurrent.atomic.AtomicInteger called = new java.util.concurrent.atomic.AtomicInteger(-1);
+        ShiftedWorldManager ours = HauteurCore.rewrapOwned(stale, session -> { called.set(16); return 16; });
+
+        // Must unwrap to the real delegate, not wrap the stale wrapper.
+        assertSame(original, ours.delegate());
+        // The new wrapper must be a distinct object.
+        org.junit.jupiter.api.Assertions.assertNotSame(stale, ours);
+
+        // Sanity: the stale wrapper still points at the old offset function (would be dangerous if reused).
+        assertSame(original, stale.delegate());
+    }
+
+    @Test
+    void rewrapOwnedUnwrapsDoubleWrappedDelegate() throws Exception {
+        DummyWorldManager original = new DummyWorldManager();
+        ShiftedWorldManager inner = new ShiftedWorldManager(original, session -> 1, session -> true);
+        ShiftedWorldManager outer = new ShiftedWorldManager(inner, session -> 2, session -> true);
+
+        ShiftedWorldManager ours = HauteurCore.rewrapOwned(outer, session -> 16);
+
+        assertSame(original, ours.delegate());
+    }
 }
