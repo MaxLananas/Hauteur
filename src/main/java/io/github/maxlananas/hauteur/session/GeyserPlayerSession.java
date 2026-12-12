@@ -141,19 +141,21 @@ public final class GeyserPlayerSession implements PlayerSession {
                     if (pos == null) {
                         continue;
                     }
-                    // Item frames and paintings are hanging entities backed by Bedrock block-entity / painting packets
-                    // and keep internal caches keyed by block position. Re-homing them safely requires version-specific
-                    // cache surgery (or a Geyser-side respawn API); a naive moveAbsolute would desync those caches.
-                    // They remain a documented limitation.
-                    if (entity instanceof ItemFrameEntity || entity instanceof PaintingEntity) {
+                    if (entity instanceof PaintingEntity) {
+                        rehomePainting(entity, delta);
+                        continue;
+                    }
+                    if (entity instanceof ItemFrameEntity frame) {
+                        rehomeItemFrame(frame, delta);
                         continue;
                     }
                     Vector3f shifted = Vector3f.from(pos.getX(), pos.getY() + delta, pos.getZ());
                     entity.moveAbsolute(shifted, entity.getYaw(), entity.getPitch(), entity.getHeadYaw(),
                         entity.isOnGround(), true);
                 } catch (Throwable t) {
-                    session.getGeyser().getLogger().debug("[Hauteur] could not re-home entity "
-                        + (entity == null ? "<null>" : entity.javaId()) + ": " + t);
+                    session.getGeyser().getLogger().warning("[Hauteur] could not re-home entity "
+                        + (entity == null ? "<null>" : (entity.javaId() + " (" + entity.getClass().getSimpleName() + ")"))
+                        + " after window switch: " + t);
                 }
             }
         } catch (Throwable t) {
@@ -172,6 +174,7 @@ public final class GeyserPlayerSession implements PlayerSession {
      * closed (no throw) if the layout differs.
      */
     private void rehomeWaypoints(int delta) {
+        int rehomed = 0;
         try {
             Object cache = session.getWaypointCache();
             java.lang.reflect.Field mapField = cache.getClass().getDeclaredField("waypoints");
@@ -211,9 +214,182 @@ public final class GeyserPlayerSession implements PlayerSession {
                 Vector3f shifted = Vector3f.from(pos.getX(), pos.getY() + delta, pos.getZ());
                 setPosition.invoke(wp, shifted);
                 sendLocation.invoke(wp);
+                rehomed++;
             }
-        } catch (Throwable ignored) {
-            // Best-effort: entity re-homing above is the critical path; waypoint cache layout may differ.
+            if (rehomed > 0) {
+                session.getGeyser().getLogger().info("[Hauteur] rehoused " + rehomed
+                    + " coordinate waypoint(s) after window switch (deltaY=" + delta + ")");
+            }
+        } catch (Throwable t) {
+            session.getGeyser().getLogger().debug("[Hauteur] waypoint rehome skipped (best-effort, "
+                + rehomed + " rehoused before failure): " + t);
+        }
+    }
+
+    /**
+     * Re-home a painting by shifting its stored position and re-spawning it via Geyser's own
+     * despawn/spawn path (paintings use AddPaintingPacket, not move packets).
+     *
+     * <p>Safe fallback on failure: restore old position and hide the painting (remove packet) so it is not
+     * left at a wrong Bedrock Y. The painting may remain hidden until it is re-spawned by Geyser/server state
+     * (limitation reported by log).</p>
+     */
+    private void rehomePainting(Entity entity, int delta) {
+        if (delta == 0) {
+            return;
+        }
+        Vector3f oldPos = entity.position();
+        if (oldPos == null) {
+            return;
+        }
+        try {
+            java.lang.reflect.Field posField = Entity.class.getDeclaredField("position");
+            posField.setAccessible(true);
+            Vector3f shifted = Vector3f.from(oldPos.getX(), oldPos.getY() + delta, oldPos.getZ());
+            posField.set(entity, shifted);
+            try {
+                java.lang.reflect.Method m = entity.getClass().getDeclaredMethod("updatePainting");
+                m.setAccessible(true);
+                m.invoke(entity);
+            } catch (Throwable t) {
+                // Restore position to avoid compounding drift, then hide to avoid wrong-position display.
+                try {
+                    posField.set(entity, oldPos);
+                } catch (Throwable ignored) {
+                }
+                try {
+                    entity.despawnEntity();
+                } catch (Throwable ignored) {
+                }
+                session.getGeyser().getLogger().warning("[Hauteur] painting " + entity.javaId()
+                    + " hidden after rehome failure (safe fallback; no wrong position, may need re-spawn): " + t);
+                return;
+            }
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Throwable t) {
+            throw new RuntimeException("painting rehome failed", t);
+        }
+    }
+
+    /**
+     * Re-home an item frame. Item frames are Bedrock block entities at a fixed integer bedrock position and
+     * are cached by that position, so we must move the cache key + block entity + stored positions together.
+     *
+     * <p>Safe fallback on failure: hide the old block representation (air) rather than leaving it at the wrong
+     * Y. The frame may remain hidden until re-login/rechunk (limitation reported by log).</p>
+     */
+    private void rehomeItemFrame(ItemFrameEntity frame, int delta) {
+        if (delta == 0) {
+            return;
+        }
+        Vector3f oldPos = frame.position();
+        if (oldPos == null) {
+            return;
+        }
+        try {
+            java.lang.reflect.Field bedrockPosField = ItemFrameEntity.class.getDeclaredField("bedrockPosition");
+            bedrockPosField.setAccessible(true);
+            Object oldBedrockObj = bedrockPosField.get(frame);
+            if (!(oldBedrockObj instanceof org.cloudburstmc.math.vector.Vector3i oldBedrock)) {
+                return;
+            }
+            org.cloudburstmc.math.vector.Vector3i newBedrock = org.cloudburstmc.math.vector.Vector3i.from(
+                oldBedrock.getX(), oldBedrock.getY() + delta, oldBedrock.getZ());
+            Vector3f newPos = Vector3f.from(oldPos.getX(), oldPos.getY() + delta, oldPos.getZ());
+
+            java.lang.reflect.Field posField = Entity.class.getDeclaredField("position");
+            posField.setAccessible(true);
+            java.lang.reflect.Field cachedTagField = ItemFrameEntity.class.getDeclaredField("cachedTag");
+            cachedTagField.setAccessible(true);
+            Object oldCachedTag = cachedTagField.get(frame);
+            Object newCachedTag = null;
+            if (oldCachedTag instanceof org.cloudburstmc.nbt.NbtMap tag) {
+                newCachedTag = tag.toBuilder()
+                    .putInt("x", newBedrock.getX())
+                    .putInt("y", newBedrock.getY())
+                    .putInt("z", newBedrock.getZ())
+                    .build();
+            }
+
+            Object cache = session.getItemFrameCache();
+            java.lang.reflect.Method remove = cache.getClass().getMethod("remove", org.cloudburstmc.math.vector.Vector3i.class, ItemFrameEntity.class);
+            java.lang.reflect.Method put = cache.getClass().getMethod("put", org.cloudburstmc.math.vector.Vector3i.class, ItemFrameEntity.class);
+
+            // Remove old cache entry first to avoid stale key; then hide old block.
+            remove.invoke(cache, oldBedrock, frame);
+            sendItemFrameAir(oldBedrock);
+            try {
+                setFinalObjectField(frame, bedrockPosField, newBedrock);
+                posField.set(frame, newPos);
+                if (newCachedTag != null) {
+                    cachedTagField.set(frame, newCachedTag);
+                }
+                put.invoke(cache, newBedrock, frame);
+                java.lang.reflect.Method updateBlock = ItemFrameEntity.class.getDeclaredMethod("updateBlock", boolean.class);
+                updateBlock.setAccessible(true);
+                updateBlock.invoke(frame, true);
+            } catch (Throwable t) {
+                // Safe fallback: old block was already cleared; keep state consistent at new position but hidden.
+                try {
+                    setFinalObjectField(frame, bedrockPosField, newBedrock);
+                } catch (Throwable ignored) {
+                }
+                try {
+                    posField.set(frame, newPos);
+                } catch (Throwable ignored) {
+                }
+                try {
+                    if (newCachedTag != null) {
+                        cachedTagField.set(frame, newCachedTag);
+                    }
+                } catch (Throwable ignored) {
+                }
+                try {
+                    put.invoke(cache, newBedrock, frame);
+                } catch (Throwable ignored) {
+                }
+                session.getGeyser().getLogger().warning("[Hauteur] item frame " + frame.javaId()
+                    + " hidden during window switch after rehome failure (safe fallback; no wrong position, may need re-login/chunk reload): " + t);
+            }
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Throwable t) {
+            throw new RuntimeException("item frame rehome failed", t);
+        }
+    }
+
+    private void sendItemFrameAir(org.cloudburstmc.math.vector.Vector3i bedrockPosition) {
+        org.cloudburstmc.protocol.bedrock.packet.UpdateBlockPacket updateBlockPacket = new org.cloudburstmc.protocol.bedrock.packet.UpdateBlockPacket();
+        updateBlockPacket.setDataLayer(0);
+        updateBlockPacket.setBlockPosition(bedrockPosition);
+        updateBlockPacket.setDefinition(session.getBlockMappings().getBedrockAir());
+        updateBlockPacket.getFlags().add(org.cloudburstmc.protocol.bedrock.packet.UpdateBlockPacket.Flag.PRIORITY);
+        updateBlockPacket.getFlags().add(org.cloudburstmc.protocol.bedrock.packet.UpdateBlockPacket.Flag.NETWORK);
+        updateBlockPacket.getFlags().add(org.cloudburstmc.protocol.bedrock.packet.UpdateBlockPacket.Flag.NEIGHBORS);
+        session.sendUpstreamPacket(updateBlockPacket);
+    }
+
+    private static void setFinalObjectField(Object target, java.lang.reflect.Field f, Object value) throws Exception {
+        try {
+            f.set(target, value);
+            return;
+        } catch (Throwable reflectionFail) {
+            // Final fields may reject reflective set on modern JVMs; fall back to Unsafe.
+            try {
+                java.lang.reflect.Field theUnsafe = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe");
+                theUnsafe.setAccessible(true);
+                Object unsafe = theUnsafe.get(null);
+                long offset = (long) unsafe.getClass().getMethod("objectFieldOffset", java.lang.reflect.Field.class).invoke(unsafe, f);
+                unsafe.getClass().getMethod("putObject", Object.class, long.class, Object.class)
+                    .invoke(unsafe, target, offset, value);
+            } catch (Throwable unsafeFail) {
+                unsafeFail.addSuppressed(reflectionFail);
+                if (unsafeFail instanceof Exception ex) {
+                    throw ex;
+                }
+                throw new RuntimeException(unsafeFail);
+            }
         }
     }
 }

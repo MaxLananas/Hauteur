@@ -607,6 +607,32 @@ class HauteurHandlerTest {
     }
 
     @Test
+    void wrapperLostWhileOffsetActiveForcesRecoveryToRealSpace() {
+        Rig rig = new Rig(windowNeeded());
+        rig.sendMove(rig.move(HIGH_REAL_Y));
+        rig.endFreeze();
+        assertEquals(TARGET_OFFSET, rig.state.offset(), "precondition: windowing active");
+        assertFalse(rig.state.degraded(), "precondition: not degraded");
+
+        // Simulate wrapper loss (failed unwrap/reload/access) while a non-zero offset is already active.
+        rig.settings.worldManagerShifted = false;
+
+        // Same real position would normally keep the same target offset (target == previous == 64).
+        // The handler must not stay silently at a non-zero offset without the wrapper.
+        rig.sendMove(rig.move(HIGH_REAL_Y));
+        rig.endFreeze();
+
+        assertEquals(0, rig.state.offset(), "must recover to real space when wrapper is lost while offset is active");
+        assertTrue(rig.state.degraded(), "session must be marked degraded after wrapper loss");
+
+        // A subsequent attempt to enter a non-zero window must also be refused.
+        rig.sendMove(rig.move(HIGH_REAL_Y));
+        rig.channel.runPendingTasks();
+        rig.endFreeze();
+        assertEquals(0, rig.state.offset(), "must not re-enter windowed mode after recovery without wrapper");
+    }
+
+    @Test
     void movementHeldAcrossSwitchIsReplayedInTheNewFrame() {
         Rig rig = new Rig(windowNeeded());
         rig.sendMove(rig.move(HIGH_REAL_Y));

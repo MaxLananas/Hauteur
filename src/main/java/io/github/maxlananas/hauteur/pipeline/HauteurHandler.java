@@ -751,24 +751,37 @@ public final class HauteurHandler extends ChannelDuplexHandler {
             HauteurConfig config = core.config();
             int target = WindowRules.targetOffset(realY, w.clientMinY(), w.clientHeight(), w.minOffset(), w.maxOffset());
             int previous = state.offset();
-            if (target == previous) {
-                return;
-            }
-            if (target != 0 && !core.worldManagerShifted()) {
-                // Fail closed: a non-zero offset without the world-manager wrapper would let
-                // Geyser-side direct world reads (collision/movement corrections) use unshifted
-                // coordinates in a shifted session. Stay in real space instead.
-                if (!state.degraded()) {
-                    state.setDegraded(true);
-                    logger.error("[Hauteur] refusing non-zero window offset because the world-manager wrapper is not installed; "
-                        + "staying at real-space offset 0 to avoid dangerous windowing (run /hauteur doctor)", null);
+            boolean recoveryToRealSpace = false;
+            if (!core.worldManagerShifted()) {
+                if (previous != 0) {
+                    // Wrapper lost while a non-zero offset is active: force recovery to real space.
+                    // Staying at a non-zero offset without the wrapper means Geyser-side direct world reads
+                    // (collision/movement corrections) use unshifted coordinates while packets are windowed.
+                    if (!state.degraded()) {
+                        state.setDegraded(true);
+                        logger.error("[Hauteur] world-manager wrapper not active while offset is non-zero; "
+                            + "forcing recovery to offset 0 to avoid dangerous desync (run /hauteur doctor)", null);
+                    }
+                    target = 0;
+                    recoveryToRealSpace = true;
+                } else if (target != 0) {
+                    // Fail closed: do not enter windowed mode without the wrapper.
+                    if (!state.degraded()) {
+                        state.setDegraded(true);
+                        logger.error("[Hauteur] refusing non-zero window offset because the world-manager wrapper is not installed; "
+                            + "staying at real-space offset 0 to avoid dangerous windowing (run /hauteur doctor)", null);
+                    }
+                    return;
                 }
+            }
+            if (target == previous) {
                 return;
             }
             long now = System.currentTimeMillis();
             // A manual re-home (/hauteur window) is not an automatic switch, but it still must not be a way to
             // replay the whole cache on every command: each switch resends every cached chunk to the client.
-            if (manual && !SwitchPolicy.manualAllowed(now, state.lastSwitchAtMs(), state.switchBackoff(), config.switchCooldownMs)) {
+            // Recovery to real space after wrapper loss bypasses the manual cooldown (safety takes precedence).
+            if (!recoveryToRealSpace && manual && !SwitchPolicy.manualAllowed(now, state.lastSwitchAtMs(), state.switchBackoff(), config.switchCooldownMs)) {
                 return;
             }
             state.setSwitchBackoff(SwitchPolicy.nextBackoff(now, state.lastSwitchAtMs(), state.switchBackoff(),
