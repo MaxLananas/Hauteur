@@ -692,7 +692,7 @@ try:
                                          predicate=lambda n,p,rid,pos: (
                                              rid is not None and pos is not None
                                              and abs(pos[0] - 30.5) < 3.0 and abs(pos[2] - 30.5) < 3.0
-                                             and abs(pos[1] - 72.0) < 12.0))
+                                             and abs(pos[1] - 200.0) < 12.0))
         server_cursor_before = len(server.lines)
         pig2_cursor = len(client.lines)
         server.command('execute in minecraft:the_end run summon minecraft:pig 30 200 30 {NoAI:1b,Silent:1b,Invulnerable:1b,Age:0}')
@@ -703,7 +703,7 @@ try:
                                         predicate=lambda n,p,rid,pos: (
                                             rid is not None and str(rid) != str(boat2_add['runtime_id']) and pos is not None
                                             and abs(pos[0] - 30.5) < 3.0 and abs(pos[2] - 30.5) < 3.0
-                                            and abs(pos[1] - 72.0) < 12.0))
+                                            and abs(pos[1] - 200.0) < 12.0))
         server_cursor_before = len(server.lines)
         server.command('execute in minecraft:the_end run ride @e[type=minecraft:pig,x=30,y=200,z=30,distance=..6,limit=1,sort=nearest] mount @e[type=minecraft:oak_boat,x=30,y=200,z=30,distance=..6,limit=1,sort=nearest]')
         time.sleep(1)
@@ -715,7 +715,7 @@ try:
         # Switch 120 (offset 0) -> 350 (offset 128) to observe rehome for both mounted entities.
         before_mount_switch = len(client.lines)
         cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
-                          after=boat_moved['index'] + 1, expect_window_switch=True)
+                          after=before_mount_switch, expect_window_switch=True)
         expected_boat2 = (boat2_add['position'][0], boat2_add['position'][1] - 128.0, boat2_add['position'][2])
         expected_pig2 = (pig2_add['position'][0], pig2_add['position'][1] - 128.0, pig2_add['position'][2])
         boat2_rid = boat2_add['runtime_id']
