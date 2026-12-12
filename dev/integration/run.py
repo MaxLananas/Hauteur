@@ -526,14 +526,20 @@ try:
         cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
                           after=entity_cursor, expect_window_switch=True)
         expected_after_350 = (entity_pos_before[0], entity_pos_before[1] - 128.0, entity_pos_before[2])
+        # Search from entity_cursor (before the switch): rehome packets are emitted during the switch.
+        # Match by expected position (authoritative) — runtime-id mapping can differ across packet types.
         try:
             moved = wait_entity_position(client, ['move_entity', 'move_actor_absolute', 'move_entity_absolute'],
-                                         after=cursor, runtime_id=entity_rid, seconds=30,
-                                         label='entity absolute move after window switch (re-home)')
+                                         after=entity_cursor, runtime_id=entity_rid, seconds=30,
+                                         label='entity absolute move after window switch (re-home)',
+                                         predicate=lambda n,p,rid,pos: (
+                                             pos is not None
+                                             and abs(pos[0] - expected_after_350[0]) < 2.0
+                                             and abs(pos[1] - expected_after_350[1]) < 3.0
+                                             and abs(pos[2] - expected_after_350[2]) < 2.0))
         except RuntimeError:
-            # Fallback: match by expected position (runtime id mapping can differ across packets).
             moved = wait_entity_position(client, ['move_entity', 'move_actor_absolute', 'move_entity_absolute'],
-                                         after=cursor, runtime_id=None, seconds=10,
+                                         after=entity_cursor, runtime_id=None, seconds=10,
                                          label='entity absolute move after window switch (re-home, by position)',
                                          predicate=lambda n,p,rid,pos: (
                                              pos is not None
@@ -552,15 +558,21 @@ try:
         print(f'OK entity rehoused on 120->350 switch: deltaY={delta_y:.3f} pos={entity_pos_after_350}', flush=True)
 
         # Second switch back (offset 128 -> 0): entity must return to original bedrock Y.
+        cursor_before_back = moved['index'] + 1
         cursor = teleport(server, client, 'minecraft:the_end', 0, 120, 0, 121.62,
-                          after=moved['index'] + 1, expect_window_switch=True)
+                          after=cursor_before_back, expect_window_switch=True)
         try:
             moved_back = wait_entity_position(client, ['move_entity', 'move_actor_absolute', 'move_entity_absolute'],
-                                              after=cursor, runtime_id=entity_rid, seconds=30,
-                                              label='entity absolute move after switch back (re-home)')
+                                              after=cursor_before_back, runtime_id=entity_rid, seconds=30,
+                                              label='entity absolute move after switch back (re-home)',
+                                              predicate=lambda n,p,rid,pos: (
+                                                  pos is not None
+                                                  and abs(pos[0] - entity_pos_before[0]) < 2.0
+                                                  and abs(pos[1] - entity_pos_before[1]) < 3.0
+                                                  and abs(pos[2] - entity_pos_before[2]) < 2.0))
         except RuntimeError:
             moved_back = wait_entity_position(client, ['move_entity', 'move_actor_absolute', 'move_entity_absolute'],
-                                              after=cursor, runtime_id=None, seconds=10,
+                                              after=cursor_before_back, runtime_id=None, seconds=10,
                                               label='entity absolute move after switch back (re-home, by position)',
                                               predicate=lambda n,p,rid,pos: (
                                                   pos is not None
@@ -620,13 +632,19 @@ try:
         cursor = teleport(server, client, 'minecraft:the_end', 0, 120, 0, 121.62,
                           after=boat_cursor, expect_window_switch=True)
         expected_boat = (boat_pos_before[0], boat_pos_before[1] + 128.0, boat_pos_before[2])
+        # Search from boat_cursor (before switch): rehome packets are emitted during the switch.
         try:
             boat_moved = wait_entity_position(client, ['move_entity', 'move_actor_absolute', 'move_entity_absolute'],
-                                              after=cursor, runtime_id=boat_rid, seconds=30,
-                                              label='boat absolute move after window switch (re-home)')
+                                              after=boat_cursor, runtime_id=boat_rid, seconds=30,
+                                              label='boat absolute move after window switch (re-home)',
+                                              predicate=lambda n,p,rid,pos: (
+                                                  pos is not None
+                                                  and abs(pos[0] - expected_boat[0]) < 3.0
+                                                  and abs(pos[1] - expected_boat[1]) < 3.0
+                                                  and abs(pos[2] - expected_boat[2]) < 3.0))
         except RuntimeError:
             boat_moved = wait_entity_position(client, ['move_entity', 'move_actor_absolute', 'move_entity_absolute'],
-                                              after=cursor, runtime_id=None, seconds=10,
+                                              after=boat_cursor, runtime_id=None, seconds=10,
                                               label='boat absolute move after window switch (re-home, by position)',
                                               predicate=lambda n,p,rid,pos: (
                                                   pos is not None
