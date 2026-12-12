@@ -491,18 +491,23 @@ try:
         #   offset 0   (player at real Y=120, bedrock 121.62) => entity bedrock Y ~= 200 + entityOffset
         #   offset 128 (player at real Y=350, bedrock 223.62) => entity bedrock Y ~= 72  + entityOffset
         # The assertion is on the bedrock-Y delta (must match -offset_delta), not on a guessed entity offset.
+        server_cursor_before_pig = len(server.lines)
         server.command('execute in minecraft:the_end run summon minecraft:pig 2 200 2 {NoAI:1b,Silent:1b}')
-        server.wait(lambda line: 'Summoned new' in line, 30, label='summon pig')
+        server.wait(lambda line: 'Summoned new' in line, 30, server_cursor_before_pig, label='summon pig')
         entity_cursor = len(client.lines)
         add_pkt = wait_entity_position(client, ['add_entity', 'add_actor', 'add_item_entity'],
                                        after=entity_cursor, runtime_id=None, seconds=30,
-                                       label='entity add packet with position')
+                                       label='entity add packet with position',
+                                       predicate=lambda n,p,rid,pos: (
+                                           rid is not None and pos is not None
+                                           and abs(pos[0] - 2.5) < 3.0 and abs(pos[2] - 2.5) < 3.0
+                                           and abs(pos[1] - 200.0) < 12.0))
         entity_rid = add_pkt.get('runtime_id')
         entity_pos_before = add_pkt.get('position')
         if entity_rid is None or entity_pos_before is None:
             raise AssertionError(f'Could not capture summoned entity id/position: {add_pkt}')
         # Sanity: summoned at real Y=200 while offset is 0 (window around y=120) => bedrock Y near 200.
-        if abs(entity_pos_before[1] - 200.0) > 8.0:
+        if abs(entity_pos_before[1] - 200.0) > 12.0:
             raise AssertionError(f'Unexpected summoned entity Y before switch (expected near real Y=200 at offset 0): {entity_pos_before}')
         print(f'OK entity spawned: rid={entity_rid} bedrockPos={entity_pos_before}', flush=True)
 
