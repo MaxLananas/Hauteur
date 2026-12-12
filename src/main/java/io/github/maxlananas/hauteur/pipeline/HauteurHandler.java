@@ -700,7 +700,10 @@ public final class HauteurHandler extends ChannelDuplexHandler {
             return;
         }
         HauteurConfig config = core.config();
-        if (!SwitchPolicy.shouldRequest(realY, state.offset(), w.clientMinY(), w.clientHeight(),
+        // If the wrapper was lost while a non-zero offset is active, bypass the normal "switch needed?"
+        // policy: performSwitch will force a recovery to offset 0 (safe real-space fallback).
+        boolean wrapperLostWhileWindowed = !core.worldManagerShifted() && state.offset() != 0;
+        if (!wrapperLostWhileWindowed && !SwitchPolicy.shouldRequest(realY, state.offset(), w.clientMinY(), w.clientHeight(),
             config.switchMarginBlocks, w.minOffset(), w.maxOffset(), authoritative, System.currentTimeMillis(),
             state.lastSwitchAtMs(), state.switchBackoff(), config.switchCooldownMs)) {
             return;
