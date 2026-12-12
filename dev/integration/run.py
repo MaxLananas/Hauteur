@@ -592,6 +592,7 @@ try:
 
         # End -> Overworld return after windowing (regression: must not strand the client).
         # Repeated to catch timing-sensitive failures.
+        cursor_before_last_350 = cursor
         for i in range(3):
             cursor, _ = teleport_coherent(server, client, 'minecraft:overworld', 10, 100, 10,
                                           after=cursor, expect_dimension_reset=True,
@@ -600,13 +601,15 @@ try:
             cursor, _ = teleport_coherent(server, client, 'minecraft:the_end', 10, 100, 10,
                                           after=cursor, expect_dimension_reset=True,
                                           label=f'return to end y=100 #{i+1}')
+            cursor_before_last_350 = cursor
             cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
                               after=cursor, expect_window_switch=True)
         # After repeated switches the rehomed entity must still be at the expected window position.
         # Last loop iteration ended at End real Y=350 (offset 128), so entity bedrock Y must be ~original-128.
+        # Scan from BEFORE the last switch (rehome packets are emitted during the switch).
         expected_repeat = (entity_pos_before[0], entity_pos_before[1] - 128.0, entity_pos_before[2])
         moved_repeat = None
-        for idx in range(entity_cursor, len(client.lines)):
+        for idx in range(cursor_before_last_350, len(client.lines)):
             line = client.lines[idx]
             for name in ['move_entity', 'move_actor_absolute', 'move_entity_absolute']:
                 pkt = parse_packet_line(line, name)
@@ -620,7 +623,7 @@ try:
         if moved_repeat is None:
             # Diagnostic
             seen = []
-            for idx in range(max(entity_cursor, len(client.lines)-400), len(client.lines)):
+            for idx in range(max(cursor_before_last_350, len(client.lines)-400), len(client.lines)):
                 line = client.lines[idx]
                 for name in ['move_entity', 'move_actor_absolute', 'move_entity_absolute']:
                     pkt = parse_packet_line(line, name)
