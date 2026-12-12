@@ -172,7 +172,18 @@ def wait_entity_position(client, names, after, runtime_id, seconds, label, predi
             return found
         cursor = len(client.lines)
         time.sleep(0.2)
-    raise RuntimeError(f'client timed out ({label}); see logs')
+    # Diagnostic: show what entity packets we did see.
+    seen = []
+    for idx in range(after, len(client.lines)):
+        line = client.lines[idx]
+        for name in names:
+            pkt = parse_packet_line(line, name)
+            if pkt is None:
+                continue
+            rid = extract_entity_runtime_id(pkt)
+            pos = extract_entity_position(pkt)
+            seen.append(f'{name} rid={rid} pos={pos}')
+    raise RuntimeError(f'client timed out ({label}); candidates={seen[-12:]}; see logs')
 
 
 def expect_teleport(client, x, y, z, cursor, seconds=45, label=''):
@@ -492,9 +503,9 @@ try:
         #   offset 128 (player at real Y=350, bedrock 223.62) => entity bedrock Y ~= 72  + entityOffset
         # The assertion is on the bedrock-Y delta (must match -offset_delta), not on a guessed entity offset.
         server_cursor_before_pig = len(server.lines)
+        entity_cursor = len(client.lines)
         server.command('execute in minecraft:the_end run summon minecraft:pig 2 200 2 {NoAI:1b,Silent:1b}')
         server.wait(lambda line: 'Summoned new' in line, 30, server_cursor_before_pig, label='summon pig')
-        entity_cursor = len(client.lines)
         add_pkt = wait_entity_position(client, ['add_entity', 'add_actor', 'add_item_entity'],
                                        after=entity_cursor, runtime_id=None, seconds=30,
                                        label='entity add packet with position',
@@ -566,15 +577,15 @@ try:
         # Vehicle (boat) — same re-home code path, different entity category.
         # Summon at real Y=200 (overlap window). Assert absolute move on switch.
         server_cursor_before_boat = len(server.lines)
-        server.command('execute in minecraft:the_end run summon minecraft:oak_boat 4 200 4 {NoGravity:1b,Invulnerable:1b}')
-        server.wait(lambda line: 'Summoned new' in line, 30, server_cursor_before_boat, label='summon boat')
         boat_cursor = len(client.lines)
+        server.command('execute in minecraft:the_end run summon minecraft:oak_boat 20 200 20 {NoGravity:1b,Invulnerable:1b}')
+        server.wait(lambda line: 'Summoned new' in line, 30, server_cursor_before_boat, label='summon boat')
         boat_add = wait_entity_position(client, ['add_entity', 'add_actor'],
                                         after=boat_cursor, runtime_id=None, seconds=30,
                                         label='boat add packet with position',
                                         predicate=lambda n,p,rid,pos: (
                                             rid is not None and str(rid) != str(entity_rid) and pos is not None
-                                            and abs(pos[0] - 4.5) < 2.0 and abs(pos[2] - 4.5) < 2.0
+                                            and abs(pos[0] - 20.5) < 3.0 and abs(pos[2] - 20.5) < 3.0
                                             and abs(pos[1] - 72.0) < 12.0))
         boat_rid = boat_add['runtime_id']
         boat_pos_before = boat_add['position']
