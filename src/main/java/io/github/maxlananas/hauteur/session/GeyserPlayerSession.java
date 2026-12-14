@@ -153,9 +153,13 @@ public final class GeyserPlayerSession implements PlayerSession {
                     entity.moveAbsolute(shifted, entity.getYaw(), entity.getPitch(), entity.getHeadYaw(),
                         entity.isOnGround(), true);
                 } catch (Throwable t) {
+                    Throwable root = t;
+                    while (root.getCause() != null && root.getCause() != root) {
+                        root = root.getCause();
+                    }
                     session.getGeyser().getLogger().warning("[Hauteur] could not re-home entity "
                         + (entity == null ? "<null>" : (entity.javaId() + " (" + entity.getClass().getSimpleName() + ")"))
-                        + " after window switch: " + t);
+                        + " after window switch: " + t + " | root=" + root);
                 }
             }
         } catch (Throwable t) {
@@ -268,7 +272,7 @@ public final class GeyserPlayerSession implements PlayerSession {
         } catch (RuntimeException e) {
             throw e;
         } catch (Throwable t) {
-            throw new RuntimeException("painting rehome failed", t);
+            throw new RuntimeException("painting rehome failed: " + t, t);
         }
     }
 
@@ -313,11 +317,27 @@ public final class GeyserPlayerSession implements PlayerSession {
             }
 
             Object cache = session.getItemFrameCache();
-            java.lang.reflect.Method remove = cache.getClass().getMethod("remove", org.cloudburstmc.math.vector.Vector3i.class, ItemFrameEntity.class);
-            java.lang.reflect.Method put = cache.getClass().getMethod("put", org.cloudburstmc.math.vector.Vector3i.class, ItemFrameEntity.class);
+            java.lang.reflect.Method remove = null;
+            java.lang.reflect.Method put = null;
+            for (java.lang.reflect.Method m : cache.getClass().getMethods()) {
+                if (m.getName().equals("remove") && m.getParameterCount() == 2 && remove == null) {
+                    remove = m;
+                } else if (m.getName().equals("remove") && m.getParameterCount() == 1 && remove == null) {
+                    remove = m;
+                } else if (m.getName().equals("put") && m.getParameterCount() == 2 && put == null) {
+                    put = m;
+                }
+            }
+            if (remove == null || put == null) {
+                throw new NoSuchMethodException("item frame cache methods not found on " + cache.getClass().getName());
+            }
 
             // Remove old cache entry first to avoid stale key; then hide old block.
-            remove.invoke(cache, oldBedrock, frame);
+            if (remove.getParameterCount() == 2) {
+                remove.invoke(cache, oldBedrock, frame);
+            } else {
+                remove.invoke(cache, oldBedrock);
+            }
             sendItemFrameAir(oldBedrock);
             try {
                 setFinalObjectField(frame, bedrockPosField, newBedrock);
@@ -349,13 +369,18 @@ public final class GeyserPlayerSession implements PlayerSession {
                     put.invoke(cache, newBedrock, frame);
                 } catch (Throwable ignored) {
                 }
+                Throwable root = t;
+                while (root.getCause() != null && root.getCause() != root) {
+                    root = root.getCause();
+                }
                 session.getGeyser().getLogger().warning("[Hauteur] item frame " + frame.javaId()
-                    + " hidden during window switch after rehome failure (safe fallback; no wrong position, may need re-login/chunk reload): " + t);
+                    + " hidden during window switch after rehome failure (safe fallback; no wrong position, may need re-login/chunk reload): "
+                    + t + " | root=" + root);
             }
         } catch (RuntimeException e) {
             throw e;
         } catch (Throwable t) {
-            throw new RuntimeException("item frame rehome failed", t);
+            throw new RuntimeException("item frame rehome failed: " + t, t);
         }
     }
 
