@@ -830,6 +830,122 @@ try:
         print(f"OK vehicle+passenger rehoused back (switch to 120): boat rid={back_boat2['runtime_id']} pos={back_boat2['position']} "
               f"passenger rid={back_pig2['runtime_id']} pos={back_pig2['position']}", flush=True)
 
+        # Item frame (hanging/block-entity representation) — must be rehoused or safely hidden, never left at wrong Y.
+        frame_cursor = len(client.lines)
+        server_cursor_before = len(server.lines)
+        server.command('execute in minecraft:the_end run setblock 40 200 40 minecraft:stone')
+        server.wait(lambda line: 'Changed the block' in line, 30, server_cursor_before, label='setblock for item frame')
+        server_cursor_before = len(server.lines)
+        server.command('execute in minecraft:the_end run summon minecraft:item_frame 40 201 40 {Facing:1b,Fixed:1b,Item:{id:"minecraft:stone",count:1}}')
+        server.wait(lambda line: 'Summoned new' in line, 30, server_cursor_before, label='summon item frame')
+        # Observe block_entity_data/update_block at expected bedrock position (offset 0 => y around 201).
+        frame_seen = None
+        deadline = time.time() + 20
+        while time.time() < deadline and frame_seen is None:
+            for idx in range(frame_cursor, len(client.lines)):
+                line = client.lines[idx]
+                for pkt_name in ('block_entity_data', 'update_block'):
+                    pkt = parse_packet_line(line, pkt_name)
+                    if pkt is None:
+                        continue
+                    pos = pkt.get('position') or pkt.get('block_position') or {}
+                    x, y, z = pos.get('x'), pos.get('y'), pos.get('z')
+                    if x == 40 and z == 40 and y is not None and abs(int(y) - 201) <= 2:
+                        frame_seen = {'index': idx, 'name': pkt_name, 'pos': (int(x), int(y), int(z)), 'packet': pkt}
+                        break
+                if frame_seen is not None:
+                    break
+            if frame_seen is None:
+                time.sleep(0.25)
+        if frame_seen is None:
+            # Fallback: observe any block_entity_data near the target XZ
+            cands = []
+            for idx in range(frame_cursor, len(client.lines)):
+                line = client.lines[idx]
+                for pkt_name in ('block_entity_data', 'update_block'):
+                    pkt = parse_packet_line(line, pkt_name)
+                    if pkt is None:
+                        continue
+                    pos = pkt.get('position') or pkt.get('block_position') or {}
+                    if pos.get('x') == 40 and pos.get('z') == 40:
+                        cands.append((pkt_name, pos))
+            raise RuntimeError(f'Item frame Bedrock block not observed at expected position before switch; candidates_xz40_40={cands[-10:]}')
+        print(f"OK item frame observed before switch: {frame_seen['name']} pos={frame_seen['pos']}", flush=True)
+
+        # Switch to 350 (offset 128). Correct rehome => representation at y ~ 73 (201-128).
+        before_frame_switch = len(client.lines)
+        cursor = teleport(server, client, 'minecraft:the_end', 0, 350, 0, 223.62,
+                          after=before_frame_switch, expect_window_switch=True)
+        frame_new = None
+        deadline = time.time() + 30
+        while time.time() < deadline and frame_new is None:
+            for idx in range(before_frame_switch, len(client.lines)):
+                line = client.lines[idx]
+                for pkt_name in ('block_entity_data', 'update_block'):
+                    pkt = parse_packet_line(line, pkt_name)
+                    if pkt is None:
+                        continue
+                    pos = pkt.get('position') or pkt.get('block_position') or {}
+                    x, y, z = pos.get('x'), pos.get('y'), pos.get('z')
+                    if x == 40 and z == 40 and y is not None and abs(int(y) - 73) <= 2:
+                        frame_new = {'index': idx, 'name': pkt_name, 'pos': (int(x), int(y), int(z))}
+                        break
+                if frame_new is not None:
+                    break
+            if frame_new is None:
+                time.sleep(0.25)
+        if frame_new is None:
+            cands = []
+            for idx in range(before_frame_switch, len(client.lines)):
+                line = client.lines[idx]
+                for pkt_name in ('block_entity_data', 'update_block'):
+                    pkt = parse_packet_line(line, pkt_name)
+                    if pkt is None:
+                        continue
+                    pos = pkt.get('position') or pkt.get('block_position') or {}
+                    if pos.get('x') == 40 and pos.get('z') == 40:
+                        cands.append((pkt_name, pos))
+            raise RuntimeError(
+                f'Item frame NOT rehoused to expected bedrock position after window switch '
+                f'(expected y~73 at x=40,z=40, offset 128): candidates_xz40_40={cands[-15:]}')
+        print(f"OK item frame rehoused after switch: {frame_new['name']} pos={frame_new['pos']}", flush=True)
+
+        # Switch back to 120 (offset 0) and verify frame returns to original y.
+        before_frame_back = len(client.lines)
+        cursor = teleport(server, client, 'minecraft:the_end', 0, 120, 0, 121.62,
+                          after=before_frame_back, expect_window_switch=True)
+        frame_back = None
+        deadline = time.time() + 30
+        while time.time() < deadline and frame_back is None:
+            for idx in range(before_frame_back, len(client.lines)):
+                line = client.lines[idx]
+                for pkt_name in ('block_entity_data', 'update_block'):
+                    pkt = parse_packet_line(line, pkt_name)
+                    if pkt is None:
+                        continue
+                    pos = pkt.get('position') or pkt.get('block_position') or {}
+                    x, y, z = pos.get('x'), pos.get('y'), pos.get('z')
+                    if x == 40 and z == 40 and y is not None and abs(int(y) - 201) <= 2:
+                        frame_back = {'index': idx, 'name': pkt_name, 'pos': (int(x), int(y), int(z))}
+                        break
+                if frame_back is not None:
+                    break
+            if frame_back is None:
+                time.sleep(0.25)
+        if frame_back is None:
+            cands = []
+            for idx in range(before_frame_back, len(client.lines)):
+                line = client.lines[idx]
+                for pkt_name in ('block_entity_data', 'update_block'):
+                    pkt = parse_packet_line(line, pkt_name)
+                    if pkt is None:
+                        continue
+                    pos = pkt.get('position') or pkt.get('block_position') or {}
+                    if pos.get('x') == 40 and pos.get('z') == 40:
+                        cands.append((pkt_name, pos))
+            raise RuntimeError(f'Item frame NOT restored after switch back: candidates_xz40_40={cands[-15:]}')
+        print(f"OK item frame restored after switch back: {frame_back['name']} pos={frame_back['pos']}", flush=True)
+
         # Final return to Overworld for reconnect/reset tests.
         cursor, _ = teleport_coherent(server, client, 'minecraft:overworld', 10, 100, 10,
                                       after=cursor, expect_dimension_reset=True,
